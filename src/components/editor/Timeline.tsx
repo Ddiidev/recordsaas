@@ -6,6 +6,7 @@ import { CutRegionBlock } from './timeline/CutRegionBlock'
 import { SpeedRegionBlock } from './timeline/SpeedRegionBlock'
 import { BlurRegionBlock } from './timeline/BlurRegionBlock'
 import { SwapRegionBlock } from './timeline/SwapRegionBlock'
+import { TemporalPropertiesRegionBlock } from './timeline/TemporalPropertiesRegionBlock'
 import { MediaAudioRegionBlock } from './timeline/MediaAudioRegionBlock'
 import { ChangeSoundRegionBlock } from './timeline/ChangeSoundRegionBlock'
 import { FloatingMonitorRegionBlock } from './timeline/FloatingMonitorRegionBlock'
@@ -637,6 +638,7 @@ export function Timeline({
     speedRegions,
     blurRegions,
     swapRegions,
+    temporalPropertiesRegions,
     mediaAudioRegions,
     changeSoundRegions,
     floatingMonitorRegions,
@@ -650,6 +652,7 @@ export function Timeline({
       ...Object.values(speedRegions),
       ...Object.values(blurRegions),
       ...Object.values(swapRegions),
+      ...Object.values(temporalPropertiesRegions),
       ...Object.values(mediaAudioRegions),
       ...Object.values(changeSoundRegions),
       ...Object.values(floatingMonitorRegions),
@@ -664,6 +667,7 @@ export function Timeline({
     speedRegions,
     blurRegions,
     swapRegions,
+    temporalPropertiesRegions,
     mediaAudioRegions,
     changeSoundRegions,
     floatingMonitorRegions,
@@ -679,6 +683,7 @@ export function Timeline({
       speedRegions,
       blurRegions,
       swapRegions,
+      temporalPropertiesRegions,
       mediaAudioRegions,
       changeSoundRegions,
       floatingMonitorRegions,
@@ -695,6 +700,7 @@ export function Timeline({
     speedRegions,
     blurRegions,
     swapRegions,
+    temporalPropertiesRegions,
     mediaAudioRegions,
     changeSoundRegions,
     floatingMonitorRegions,
@@ -711,6 +717,7 @@ export function Timeline({
       speedRegions[dragMovePreview.regionId] ||
       blurRegions[dragMovePreview.regionId] ||
       swapRegions[dragMovePreview.regionId] ||
+      temporalPropertiesRegions[dragMovePreview.regionId] ||
       mediaAudioRegions[dragMovePreview.regionId] ||
       changeSoundRegions[dragMovePreview.regionId] ||
       floatingMonitorRegions[dragMovePreview.regionId]
@@ -730,6 +737,7 @@ export function Timeline({
     speedRegions,
     blurRegions,
     swapRegions,
+    temporalPropertiesRegions,
     mediaAudioRegions,
     changeSoundRegions,
     floatingMonitorRegions,
@@ -1170,6 +1178,20 @@ export function Timeline({
                           )
                         }
 
+                        if (region.type === 'temporal-properties') {
+                          return (
+                            <div key={region.id} className="absolute h-12 top-1/2 -translate-y-1/2" style={regionStyle}>
+                              <TemporalPropertiesRegionBlock
+                                region={region}
+                                isSelected={isSelected}
+                                isBeingDragged={draggingRegionId === region.id}
+                                onMouseDown={onMouseDown}
+                                setRef={(el) => regionRefs.current.set(region.id, el)}
+                              />
+                            </div>
+                          )
+                        }
+
                         if (region.type === 'media-audio') {
                           return (
                             <div key={region.id} className="absolute h-12 top-1/2 -translate-y-1/2" style={regionStyle}>
@@ -1289,6 +1311,24 @@ export function Timeline({
                               <div className="absolute h-12 top-1/2 -translate-y-1/2" style={previewStyle}>
                                 <SwapRegionBlock
                                   region={swapPreviewRegion}
+                                  isSelected={selectedRegionId === laneMovePreviewRegion.id}
+                                  isBeingDragged
+                                  onMouseDown={noopRegionMouseDown}
+                                  setRef={noopSetRegionRef}
+                                />
+                              </div>
+                            )
+                          }
+
+                          if (laneMovePreviewRegion.type === 'temporal-properties') {
+                            const temporalPropertiesPreviewRegion = laneMovePreviewRegion as Extract<
+                              TimelineRegion,
+                              { type: 'temporal-properties' }
+                            >
+                            return (
+                              <div className="absolute h-12 top-1/2 -translate-y-1/2" style={previewStyle}>
+                                <TemporalPropertiesRegionBlock
+                                  region={temporalPropertiesPreviewRegion}
                                   isSelected={selectedRegionId === laneMovePreviewRegion.id}
                                   isBeingDragged
                                   onMouseDown={noopRegionMouseDown}

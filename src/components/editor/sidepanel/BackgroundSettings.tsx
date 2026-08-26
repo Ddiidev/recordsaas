@@ -9,13 +9,21 @@ import { ControlGroup } from './ControlGroup'
 import { Button } from '../../ui/button'
 import { ColorPickerRoundedRect } from '../../ui/color-picker'
 import { toMediaUrl } from '../../../lib/media-url'
+import type { Background } from '../../../types'
 
 type BackgroundTab = 'color' | 'gradient' | 'image' | 'wallpaper'
 
+type BackgroundUpdate = (updates: Partial<Background>) => void
+
 // --- Sub-components for each tab ---
 
-const WallpaperSelector = () => {
-  const { frameStyles, updateBackground } = useEditorStore()
+const WallpaperSelector = ({
+  background,
+  updateBackground,
+}: {
+  background: Background
+  updateBackground: BackgroundUpdate
+}) => {
   return (
     <div className="grid grid-cols-6 gap-2">
       {WALLPAPERS.slice(0, 18).map((wallpaper, index) => (
@@ -26,7 +34,7 @@ const WallpaperSelector = () => {
           }
           className={cn(
             'relative aspect-square rounded-lg overflow-hidden border-2 transition-all duration-200 hover:scale-105',
-            frameStyles.background.thumbnailUrl === wallpaper.thumbnailUrl
+            background.thumbnailUrl === wallpaper.thumbnailUrl
               ? 'border-primary ring-2 ring-primary/20 scale-105'
               : 'border-sidebar-border hover:border-primary/50',
           )}
@@ -36,7 +44,7 @@ const WallpaperSelector = () => {
             alt={`Wallpaper ${index + 1}`}
             className="w-full h-full object-cover"
           />
-          {frameStyles.background.thumbnailUrl === wallpaper.thumbnailUrl && (
+          {background.thumbnailUrl === wallpaper.thumbnailUrl && (
             <div className="absolute inset-0 bg-primary/10 flex items-center justify-center backdrop-blur-[1px]">
               <div className="w-5 h-5 bg-primary rounded-full flex items-center justify-center shadow-sm">
                 <Check className="w-3 h-3 text-primary-foreground" />
@@ -69,8 +77,13 @@ const COLOR_PRESETS = [
   '#d946ef',
 ]
 
-const ColorSelector = () => {
-  const { frameStyles, updateBackground } = useEditorStore()
+const ColorSelector = ({
+  background,
+  updateBackground,
+}: {
+  background: Background
+  updateBackground: BackgroundUpdate
+}) => {
   return (
     <div className="grid grid-cols-6 gap-2">
       {COLOR_PRESETS.map((color) => (
@@ -79,14 +92,14 @@ const ColorSelector = () => {
           onClick={() => updateBackground({ type: 'color', color })}
           className={cn(
             'w-full aspect-square rounded-lg border-2 transition-all duration-200 hover:scale-105',
-            frameStyles.background.color === color
+            background.color === color
               ? 'border-primary ring-2 ring-primary/20 scale-105'
               : 'border-sidebar-border hover:border-primary/50',
           )}
           style={{ backgroundColor: color }}
           title={color}
         >
-          {frameStyles.background.color === color && (
+          {background.color === color && (
             <div className="w-full h-full flex items-center justify-center">
               <div className="w-5 h-5 bg-white/90 rounded-full flex items-center justify-center shadow-sm">
                 <Check className="w-3 h-3 text-gray-800" />
@@ -104,7 +117,7 @@ const ColorSelector = () => {
       >
         <input
           type="color"
-          value={frameStyles.background.color || '#ffffff'}
+          value={background.color || '#ffffff'}
           onChange={(e) => updateBackground({ type: 'color', color: e.target.value })}
           className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
         />
@@ -137,28 +150,33 @@ const GRADIENT_PRESETS = [
   { name: 'Center In', direction: 'circle-in' },
 ]
 
-const GradientSelector = () => {
-  const { frameStyles, updateBackground } = useEditorStore()
+const GradientSelector = ({
+  background,
+  updateBackground,
+}: {
+  background: Background
+  updateBackground: BackgroundUpdate
+}) => {
   const [localGradient, setLocalGradient] = useState({
-    start: frameStyles.background.gradientStart || '#6366f1',
-    end: frameStyles.background.gradientEnd || '#9ca9ff',
+    start: background.gradientStart || '#6366f1',
+    end: background.gradientEnd || '#9ca9ff',
   })
 
   useEffect(() => {
-    if (frameStyles.background.type === 'gradient') {
+    if (background.type === 'gradient') {
       setLocalGradient({
-        start: frameStyles.background.gradientStart || '#6366f1',
-        end: frameStyles.background.gradientEnd || '#9ca9ff',
+        start: background.gradientStart || '#6366f1',
+        end: background.gradientEnd || '#9ca9ff',
       })
     }
-  }, [frameStyles.background.gradientStart, frameStyles.background.gradientEnd, frameStyles.background.type])
+  }, [background.gradientStart, background.gradientEnd, background.type])
 
   const handleApplyGradient = () =>
     updateBackground({
       type: 'gradient',
       gradientStart: localGradient.start,
       gradientEnd: localGradient.end,
-      gradientDirection: frameStyles.background.gradientDirection,
+      gradientDirection: background.gradientDirection,
     })
 
   return (
@@ -201,7 +219,7 @@ const GradientSelector = () => {
                   key={preset.direction}
                   className={cn(
                     'relative aspect-square rounded-lg overflow-hidden border-2 transition-all duration-200 hover:scale-105',
-                    frameStyles.background.gradientDirection === preset.direction
+                    background.gradientDirection === preset.direction
                       ? 'border-primary ring-2 ring-primary/20 scale-105'
                       : 'border-sidebar-border hover:border-primary/50',
                   )}
@@ -209,7 +227,7 @@ const GradientSelector = () => {
                   onClick={() => updateBackground({ type: 'gradient', gradientDirection: preset.direction })}
                   title={preset.name}
                 >
-                  {frameStyles.background.gradientDirection === preset.direction && (
+                  {background.gradientDirection === preset.direction && (
                     <div className="absolute inset-0 bg-black/10 flex items-center justify-center">
                       <div className="w-5 h-5 bg-white/90 rounded-full flex items-center justify-center shadow-sm">
                         <Check className="w-3 h-3 text-gray-800" />
@@ -230,9 +248,13 @@ const GradientSelector = () => {
   )
 }
 
-const ImageSelector = () => {
-  const { frameStyles, updateBackground } = useEditorStore()
-
+const ImageSelector = ({
+  background,
+  updateBackground,
+}: {
+  background: Background
+  updateBackground: BackgroundUpdate
+}) => {
   const handleImageUpload = async () => {
     const result = await window.electronAPI.importMediaImageAsset()
     if (!result.asset) return
@@ -256,15 +278,15 @@ const ImageSelector = () => {
         onClick={() => void handleImageUpload()}
         className={cn(
           'flex flex-col items-center justify-center w-full rounded-xl cursor-pointer border-2 border-dashed transition-all duration-300 overflow-hidden',
-          frameStyles.background.imageUrl
+          background.imageUrl
             ? 'h-48 border-primary/30 bg-sidebar-accent/10'
             : 'h-32 border-sidebar-border hover:border-primary/60 hover:bg-primary/5',
         )}
       >
-        {frameStyles.background.imageUrl && frameStyles.background.type === 'image' ? (
+        {background.imageUrl && background.type === 'image' ? (
           <>
             <img
-              src={toMediaUrl(frameStyles.background.imageUrl) || '/placeholder.svg'}
+              src={toMediaUrl(background.imageUrl) || '/placeholder.svg'}
               alt="Background"
               className="w-full h-full object-cover"
             />
@@ -311,19 +333,42 @@ const ImageSelector = () => {
 
 // --- Main Component ---
 
-export function BackgroundSettings() {
-  const { frameStyles } = useEditorStore()
-  const [activeTab, setActiveTab] = useState<BackgroundTab>(frameStyles.background.type)
+interface BackgroundSettingsProps {
+  background?: Background
+  onUpdateBackground?: BackgroundUpdate
+}
+
+export function BackgroundSettings({ background: providedBackground, onUpdateBackground }: BackgroundSettingsProps) {
+  const { frameStyles, updateBackground: updateStoreBackground } = useEditorStore()
+  const background = providedBackground ?? frameStyles.background
+  const updateBackground = onUpdateBackground ?? updateStoreBackground
+  const [activeTab, setActiveTab] = useState<BackgroundTab>(background.type)
 
   useEffect(() => {
-    setActiveTab(frameStyles.background.type)
-  }, [frameStyles.background.type])
+    setActiveTab(background.type)
+  }, [background.type])
 
   const tabs = [
-    { id: 'wallpaper', name: 'Wallpaper', component: <WallpaperSelector /> },
-    { id: 'color', name: 'Color', component: <ColorSelector /> },
-    { id: 'gradient', name: 'Gradient', component: <GradientSelector /> },
-    { id: 'image', name: 'Image', component: <ImageSelector /> },
+    {
+      id: 'wallpaper',
+      name: 'Wallpaper',
+      component: <WallpaperSelector background={background} updateBackground={updateBackground} />,
+    },
+    {
+      id: 'color',
+      name: 'Color',
+      component: <ColorSelector background={background} updateBackground={updateBackground} />,
+    },
+    {
+      id: 'gradient',
+      name: 'Gradient',
+      component: <GradientSelector background={background} updateBackground={updateBackground} />,
+    },
+    {
+      id: 'image',
+      name: 'Image',
+      component: <ImageSelector background={background} updateBackground={updateBackground} />,
+    },
   ]
 
   return (

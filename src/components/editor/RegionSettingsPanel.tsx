@@ -8,10 +8,12 @@ import type {
   BlurRegionStyle,
   SpeedRegion,
   CameraSwapRegion,
+  CameraSwapTransition,
   MediaAudioRegion,
   ChangeSoundRegion,
   FloatingMonitorRegion,
   SwapParticipant,
+  TemporalPropertiesRegion,
 } from '../../types'
 import { cn } from '../../lib/utils'
 import { Button } from '../ui/button'
@@ -30,7 +32,11 @@ import {
   Square,
   SquareToggle,
   Wand,
+  DeviceComputerCamera,
   ArrowsMove,
+  Clock,
+  IconShell,
+  LayoutBoard,
 } from '@icons'
 import { FocusPointPicker } from './sidepanel/FocusPointPicker'
 import { AnimationSettings } from './sidepanel/AnimationSettings'
@@ -45,6 +51,9 @@ import { Switch } from '../ui/switch'
 import { ColorPicker } from '../ui/color-picker'
 import { Collapse } from '../ui/collapse'
 import { WebcamCropEditor } from './preview/WebcamCropEditor'
+import { BackgroundSettings } from './sidepanel/BackgroundSettings'
+import { FrameEffectsSettings } from './sidepanel/FrameEffectsSettings'
+import { CameraSettingsControls } from './sidepanel/CameraSettings'
 
 interface RegionSettingsPanelProps {
   region: TimelineRegion
@@ -294,6 +303,76 @@ function SpeedSettings({ region }: { region: SpeedRegion }) {
   )
 }
 
+function RegionTransitionSettings({
+  region,
+}: {
+  region: { id: string; transition: CameraSwapTransition; transitionDuration?: number }
+}) {
+  const updateRegion = useEditorStore.getState().updateRegion
+  const [durationText, setDurationText] = useState((region.transitionDuration ?? 0.3).toFixed(1))
+
+  useEffect(() => {
+    setDurationText((region.transitionDuration ?? 0.3).toFixed(1))
+  }, [region.transitionDuration])
+
+  return (
+    <>
+      <div className="space-y-2.5">
+        <span className="text-sm font-medium text-sidebar-foreground">Transition Animation</span>
+        <Select
+          value={region.transition}
+          onValueChange={(value) => updateRegion(region.id, { transition: value as CameraSwapTransition })}
+        >
+          <SelectTrigger className="h-10 text-sm border-border bg-card shadow-sm">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="none">None (Instant)</SelectItem>
+            <SelectItem value="fade">Fade</SelectItem>
+            <SelectItem value="slide">Slide</SelectItem>
+            <SelectItem value="scale">Scale (Zoom)</SelectItem>
+          </SelectContent>
+        </Select>
+      </div>
+
+      {region.transition !== 'none' && (
+        <div className="space-y-4 pt-2">
+          <div className="flex items-center justify-between">
+            <span className="text-sm font-medium text-sidebar-foreground">Transition Duration (s)</span>
+            <input
+              type="text"
+              inputMode="decimal"
+              value={durationText}
+              onChange={(event) => {
+                const raw = event.target.value.replace(',', '.')
+                setDurationText(raw)
+                const value = parseFloat(raw)
+                if (!Number.isNaN(value) && value >= 0.1 && value <= 2) {
+                  updateRegion(region.id, { transitionDuration: Number(value.toFixed(1)) })
+                }
+              }}
+              onBlur={() => {
+                const value = parseFloat(durationText.replace(',', '.'))
+                const rounded = Number((Number.isNaN(value) ? 0.3 : clamp(value, 0.1, 2)).toFixed(1))
+                setDurationText(rounded.toFixed(1))
+                updateRegion(region.id, { transitionDuration: rounded })
+              }}
+              className="w-16 h-8 px-2 text-xs font-semibold text-primary tabular-nums bg-transparent border border-border rounded-md focus:outline-none focus:ring-1 focus:ring-primary text-right"
+            />
+          </div>
+          <Slider
+            min={0.1}
+            max={2}
+            step={0.1}
+            value={region.transitionDuration ?? 0.3}
+            onChange={(value) => updateRegion(region.id, { transitionDuration: Number(value.toFixed(1)) })}
+          />
+        </div>
+      )}
+    </>
+  )
+}
+
 function SwapSettings({ region }: { region: CameraSwapRegion }) {
   const { updateRegion, deleteRegion } = useEditorStore.getState()
   const { floatingMonitors, floatingMonitorRegions, timelineLanes, webcamVideoUrl } = useEditorStore((state) => ({
@@ -302,7 +381,6 @@ function SwapSettings({ region }: { region: CameraSwapRegion }) {
     timelineLanes: state.timelineLanes,
     webcamVideoUrl: state.webcamVideoUrl,
   }))
-  const [durationText, setDurationText] = useState((region.transitionDuration ?? 0.3).toFixed(1))
   const regionEnd = region.startTime + region.duration
   const participantOptions = useMemo(() => {
     const monitors = Object.values(floatingMonitorRegions)
@@ -335,10 +413,6 @@ function SwapSettings({ region }: { region: CameraSwapRegion }) {
       : value === 'webcam'
         ? { kind: 'webcam' }
         : { kind: 'main-screen' }
-  useEffect(() => {
-    setDurationText((region.transitionDuration ?? 0.3).toFixed(1))
-  }, [region.transitionDuration])
-
   return (
     <div className="space-y-6">
       <div className="space-y-2.5">
@@ -393,59 +467,7 @@ function SwapSettings({ region }: { region: CameraSwapRegion }) {
         </p>
       </div>
 
-      <div className="space-y-2.5">
-        <span className="text-sm font-medium text-sidebar-foreground">Transition Animation</span>
-        <Select
-          value={region.transition}
-          onValueChange={(value) => updateRegion(region.id, { transition: value as CameraSwapRegion['transition'] })}
-        >
-          <SelectTrigger className="h-10 text-sm border-border bg-card shadow-sm">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="none">None (Instant)</SelectItem>
-            <SelectItem value="fade">Fade</SelectItem>
-            <SelectItem value="slide">Slide</SelectItem>
-            <SelectItem value="scale">Scale (Zoom)</SelectItem>
-          </SelectContent>
-        </Select>
-      </div>
-
-      {region.transition !== 'none' && (
-        <div className="space-y-4 pt-2">
-          <div className="flex items-center justify-between">
-            <span className="text-sm font-medium text-sidebar-foreground">Transition Duration (s)</span>
-            <input
-              type="text"
-              inputMode="decimal"
-              value={durationText}
-              onChange={(e) => {
-                const raw = e.target.value.replace(',', '.')
-                setDurationText(raw)
-                const val = parseFloat(raw)
-                if (!isNaN(val) && val >= 0.1 && val <= 2.0) {
-                  updateRegion(region.id, { transitionDuration: Number(val.toFixed(1)) })
-                }
-              }}
-              onBlur={() => {
-                const val = parseFloat(durationText.replace(',', '.'))
-                const clamped = isNaN(val) ? 0.3 : Math.max(0.1, Math.min(2.0, val))
-                const rounded = Number(clamped.toFixed(1))
-                setDurationText(rounded.toFixed(1))
-                updateRegion(region.id, { transitionDuration: rounded })
-              }}
-              className="w-16 h-8 px-2 text-xs font-semibold text-primary tabular-nums bg-transparent border border-border rounded-md focus:outline-none focus:ring-1 focus:ring-primary text-right"
-            />
-          </div>
-          <Slider
-            min={0.1}
-            max={2.0}
-            step={0.1}
-            value={region.transitionDuration ?? 0.3}
-            onChange={(value) => updateRegion(region.id, { transitionDuration: Number(value.toFixed(1)) })}
-          />
-        </div>
-      )}
+      <RegionTransitionSettings region={region} />
 
       <div className="pt-2">
         <Button
@@ -462,6 +484,115 @@ function SwapSettings({ region }: { region: CameraSwapRegion }) {
   )
 }
 
+function TemporalPropertiesSettings({ region }: { region: TemporalPropertiesRegion }) {
+  const { updateRegion, deleteRegion } = useEditorStore.getState()
+  const fallbackWebcamLayout = useEditorStore((state) => state.webcamLayout)
+  const fallbackWebcamPosition = useEditorStore((state) => state.webcamPosition)
+  const fallbackWebcamStyles = useEditorStore((state) => state.webcamStyles)
+  const fallbackFrameStyles = useEditorStore((state) => state.frameStyles)
+  const webcamVideoUrl = useEditorStore((state) => state.webcamVideoUrl)
+  const currentTime = useEditorStore((state) => state.currentTime)
+  const captureSourceOffsetsMs = useEditorStore((state) => state.captureSourceOffsetsMs)
+
+  const webcamLayout = region.webcam.layout ?? fallbackWebcamLayout
+  const webcamPosition = region.webcam.position ?? fallbackWebcamPosition
+  const webcamStyles = {
+    ...fallbackWebcamStyles,
+    ...region.webcam.styles,
+    crop: { ...fallbackWebcamStyles.crop, ...region.webcam.styles.crop },
+  }
+  const mainScreenStyles = {
+    ...fallbackFrameStyles,
+    ...region.mainScreen,
+    background: { ...fallbackFrameStyles.background, ...region.mainScreen.background },
+  }
+
+  const updateWebcam = (updates: Partial<TemporalPropertiesRegion['webcam']>) =>
+    updateRegion(region.id, {
+      webcam: {
+        ...region.webcam,
+        layout: webcamLayout,
+        position: webcamPosition,
+        ...updates,
+      },
+    })
+  const updateWebcamStyle = (updates: Partial<typeof webcamStyles>) =>
+    updateWebcam({
+      styles: {
+        ...webcamStyles,
+        ...updates,
+        crop: { ...webcamStyles.crop, ...updates.crop },
+      },
+    })
+  const updateMainScreen = (updates: Partial<TemporalPropertiesRegion['mainScreen']>) =>
+    updateRegion(region.id, { mainScreen: { ...region.mainScreen, ...updates } })
+  const updateMainScreenBackground = (updates: Partial<typeof mainScreenStyles.background>) =>
+    updateMainScreen({ background: { ...mainScreenStyles.background, ...updates } })
+
+  return (
+    <div className="space-y-6">
+      <div className="space-y-2.5">
+        <span className="text-sm font-medium text-sidebar-foreground">Target</span>
+        <Select
+          value={region.target}
+          onValueChange={(target) => updateRegion(region.id, { target: target as TemporalPropertiesRegion['target'] })}
+        >
+          <SelectTrigger className="h-10 border-border bg-card text-sm shadow-sm">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="webcam">Webcam</SelectItem>
+            <SelectItem value="main-screen">Tela principal</SelectItem>
+          </SelectContent>
+        </Select>
+        <p className="text-xs leading-relaxed text-muted-foreground">
+          Estas propriedades valem somente durante esta região.
+        </p>
+      </div>
+
+      {region.target === 'webcam' ? (
+        webcamVideoUrl ? (
+          <CameraSettingsControls
+            webcamVideoUrl={webcamVideoUrl}
+            currentTime={currentTime}
+            captureSourceOffsetsMs={captureSourceOffsetsMs}
+            isWebcamVisible={region.webcam.isVisible}
+            webcamLayout={webcamLayout}
+            webcamPosition={webcamPosition}
+            webcamStyles={webcamStyles}
+            setWebcamVisibility={(isVisible) => updateWebcam({ isVisible })}
+            updateWebcamLayout={(layout) => updateWebcam({ layout: { ...webcamLayout, ...layout } })}
+            setWebcamPosition={(position) => updateWebcam({ position })}
+            updateWebcamStyle={updateWebcamStyle}
+          />
+        ) : (
+          <div className="rounded-lg border border-border/70 bg-muted/30 p-4 text-sm text-muted-foreground">
+            A fonte da Webcam precisa estar disponível para editar estas propriedades.
+          </div>
+        )
+      ) : (
+        <>
+          <BackgroundSettings
+            background={mainScreenStyles.background}
+            onUpdateBackground={updateMainScreenBackground}
+          />
+          <FrameEffectsSettings frameStyles={mainScreenStyles} onUpdateFrameStyle={updateMainScreen} />
+        </>
+      )}
+
+      <RegionTransitionSettings region={region} />
+      <Button
+        variant="outline"
+        size="sm"
+        onClick={() => deleteRegion(region.id)}
+        className="w-full h-10 bg-destructive/10 hover:bg-destructive text-destructive hover:text-destructive-foreground"
+      >
+        <Trash className="w-4 h-4" />
+        <span>Delete Region</span>
+      </Button>
+    </div>
+  )
+}
 function MediaAudioSettings({ region }: { region: MediaAudioRegion }) {
   const {
     updateRegion,
@@ -472,18 +603,16 @@ function MediaAudioSettings({ region }: { region: MediaAudioRegion }) {
     mediaAudioClip,
     cutRegions,
     mediaAudioRegions,
-  } = useEditorStore(
-    (state) => ({
-      updateRegion: state.updateRegion,
-      deleteRegion: state.deleteRegion,
-      splitMediaAudioRegion: state.splitMediaAudioRegion,
-      adaptMediaAudioToCuts: state.adaptMediaAudioToCuts,
-      currentTime: state.currentTime,
-      mediaAudioClip: state.mediaAudioClip,
-      cutRegions: state.cutRegions,
-      mediaAudioRegions: state.mediaAudioRegions,
-    }),
-  )
+  } = useEditorStore((state) => ({
+    updateRegion: state.updateRegion,
+    deleteRegion: state.deleteRegion,
+    splitMediaAudioRegion: state.splitMediaAudioRegion,
+    adaptMediaAudioToCuts: state.adaptMediaAudioToCuts,
+    currentTime: state.currentTime,
+    mediaAudioClip: state.mediaAudioClip,
+    cutRegions: state.cutRegions,
+    mediaAudioRegions: state.mediaAudioRegions,
+  }))
 
   const canSplitAtPlayhead =
     currentTime > region.startTime + 0.1 && currentTime < region.startTime + region.duration - 0.1
@@ -998,6 +1127,8 @@ function FloatingMonitorSettings({ region }: { region: FloatingMonitorRegion }) 
 }
 
 export function RegionSettingsPanel({ region }: RegionSettingsPanelProps) {
+  const isTemporalProperties = region.type === 'temporal-properties'
+  const isTemporalWebcam = isTemporalProperties && region.target === 'webcam'
   const RegionIcon =
     region.type === 'zoom'
       ? Camera
@@ -1007,13 +1138,15 @@ export function RegionSettingsPanel({ region }: RegionSettingsPanelProps) {
           ? PlayerTrackNext
           : region.type === 'swap'
             ? Refresh
-            : region.type === 'media-audio'
-              ? Music
-              : region.type === 'change-sound'
-                ? AdjustmentsHorizontal
-                : region.type === 'floating-monitor'
-                  ? Video
-                  : Search
+            : region.type === 'temporal-properties'
+              ? Clock
+              : region.type === 'media-audio'
+                ? Music
+                : region.type === 'change-sound'
+                  ? AdjustmentsHorizontal
+                  : region.type === 'floating-monitor'
+                    ? Video
+                    : Search
   const regionColor =
     region.type === 'zoom'
       ? 'text-primary'
@@ -1023,13 +1156,15 @@ export function RegionSettingsPanel({ region }: RegionSettingsPanelProps) {
           ? 'text-speed-accent'
           : region.type === 'swap'
             ? 'text-orange-500'
-            : region.type === 'media-audio'
-              ? 'text-emerald-500'
-              : region.type === 'change-sound'
-                ? 'text-sky-500'
-                : region.type === 'floating-monitor'
-                  ? 'text-violet-500'
-                  : 'text-amber-500'
+            : region.type === 'temporal-properties'
+              ? 'text-cyan-500'
+              : region.type === 'media-audio'
+                ? 'text-emerald-500'
+                : region.type === 'change-sound'
+                  ? 'text-sky-500'
+                  : region.type === 'floating-monitor'
+                    ? 'text-violet-500'
+                    : 'text-amber-500'
   const regionBg =
     region.type === 'zoom'
       ? 'bg-primary/10'
@@ -1039,24 +1174,44 @@ export function RegionSettingsPanel({ region }: RegionSettingsPanelProps) {
           ? 'bg-speed-accent/10'
           : region.type === 'swap'
             ? 'bg-orange-500/10'
-            : region.type === 'media-audio'
-              ? 'bg-emerald-500/10'
-              : region.type === 'change-sound'
-                ? 'bg-sky-500/10'
-                : region.type === 'floating-monitor'
-                  ? 'bg-violet-500/10'
-                  : 'bg-amber-500/10'
+            : region.type === 'temporal-properties'
+              ? 'bg-cyan-500/10'
+              : region.type === 'media-audio'
+                ? 'bg-emerald-500/10'
+                : region.type === 'change-sound'
+                  ? 'bg-sky-500/10'
+                  : region.type === 'floating-monitor'
+                    ? 'bg-violet-500/10'
+                    : 'bg-amber-500/10'
 
   return (
     <div className="h-full flex flex-col">
       {/* Header */}
       <div className="p-6 border-b border-sidebar-border flex-shrink-0">
         <div className="flex items-center gap-3">
-          <div className={cn('w-10 h-10 rounded-lg flex items-center justify-center', regionBg)}>
-            <RegionIcon className={cn('w-5 h-5', regionColor)} />
-          </div>
+          {isTemporalProperties ? (
+            isTemporalWebcam ? (
+              <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-primary/10">
+                <DeviceComputerCamera className="h-5 w-5 text-primary" />
+              </div>
+            ) : (
+              <IconShell active className="h-10 w-10">
+                <LayoutBoard className="h-5 w-5" />
+              </IconShell>
+            )
+          ) : (
+            <div className={cn('w-10 h-10 rounded-lg flex items-center justify-center', regionBg)}>
+              <RegionIcon className={cn('w-5 h-5', regionColor)} />
+            </div>
+          )}
           <div>
-            <h2 className="text-lg font-semibold text-sidebar-foreground capitalize">{region.type} Region</h2>
+            <h2 className="text-lg font-semibold text-sidebar-foreground capitalize">
+              {isTemporalProperties
+                ? isTemporalWebcam
+                  ? 'Camera Settings'
+                  : 'General Settings'
+                : `${region.type} Region`}
+            </h2>
             <p className="text-sm text-muted-foreground">
               {region.type === 'zoom'
                 ? 'Zoom and pan controls'
@@ -1066,20 +1221,29 @@ export function RegionSettingsPanel({ region }: RegionSettingsPanelProps) {
                     ? 'Playback speed controls'
                     : region.type === 'swap'
                       ? 'Camera swap settings'
-                      : region.type === 'media-audio'
-                        ? 'Audio clip trim, split, and fades'
-                        : region.type === 'change-sound'
-                          ? 'Recording audio mix controls'
-                          : region.type === 'floating-monitor'
-                            ? 'Floating video monitor controls'
-                            : 'Blur asset controls'}
+                      : region.type === 'temporal-properties'
+                        ? isTemporalWebcam
+                          ? 'Adjust your webcam layout and style'
+                          : "Customize your video's appearance"
+                        : region.type === 'media-audio'
+                          ? 'Audio clip trim, split, and fades'
+                          : region.type === 'change-sound'
+                            ? 'Recording audio mix controls'
+                            : region.type === 'floating-monitor'
+                              ? 'Floating video monitor controls'
+                              : 'Blur asset controls'}
             </p>
           </div>
         </div>
       </div>
 
       {/* Content */}
-      <div className="flex-1 p-6 space-y-6 overflow-y-auto">
+      <div
+        className={cn(
+          'flex-1 p-6 overflow-y-auto',
+          isTemporalProperties && !isTemporalWebcam ? 'space-y-8' : 'space-y-6',
+        )}
+      >
         {/* Zoom-specific Controls */}
         {region.type === 'zoom' && <ZoomSettings region={region} />}
 
@@ -1091,6 +1255,8 @@ export function RegionSettingsPanel({ region }: RegionSettingsPanelProps) {
 
         {/* Swap-specific Controls */}
         {region.type === 'swap' && <SwapSettings region={region} />}
+
+        {region.type === 'temporal-properties' && <TemporalPropertiesSettings region={region} />}
 
         {/* Media Audio Controls */}
         {region.type === 'media-audio' && <MediaAudioSettings region={region} />}

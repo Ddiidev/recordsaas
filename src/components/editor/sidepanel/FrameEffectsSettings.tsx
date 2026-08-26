@@ -6,11 +6,34 @@ import { Collapse } from '../../ui/collapse'
 import { rgbaToHexAlpha, hexToRgb } from '../../../lib/utils'
 import { BoxPadding, Shadow, BorderAll } from '@icons'
 import { DEFAULTS } from '../../../lib/constants'
+import type { FrameStyles } from '../../../types'
 
-export function FrameEffectsSettings() {
-  const { frameStyles, updateFrameStyle } = useEditorStore()
+type FrameEffectsUpdate = Pick<
+  FrameStyles,
+  | 'padding'
+  | 'borderRadius'
+  | 'shadowBlur'
+  | 'shadowOffsetX'
+  | 'shadowOffsetY'
+  | 'shadowColor'
+  | 'borderWidth'
+  | 'borderColor'
+>
 
-  const handleStyleChange = (name: string, value: string | number) => {
+interface FrameEffectsSettingsProps {
+  frameStyles?: FrameStyles
+  onUpdateFrameStyle?: (updates: Partial<FrameEffectsUpdate>) => void
+}
+
+export function FrameEffectsSettings({
+  frameStyles: providedFrameStyles,
+  onUpdateFrameStyle,
+}: FrameEffectsSettingsProps) {
+  const { frameStyles: storeFrameStyles, updateFrameStyle: updateStoreFrameStyle } = useEditorStore()
+  const frameStyles = providedFrameStyles ?? storeFrameStyles
+  const updateFrameStyle = onUpdateFrameStyle ?? updateStoreFrameStyle
+
+  const handleStyleChange = (name: keyof FrameEffectsUpdate, value: string | number) => {
     updateFrameStyle({
       [name]: typeof value === 'string' ? Number.parseFloat(value) || 0 : value,
     })
@@ -21,7 +44,10 @@ export function FrameEffectsSettings() {
     [frameStyles.shadowColor],
   )
 
-  const { hex: borderHex } = useMemo(() => rgbaToHexAlpha(frameStyles.borderColor), [frameStyles.borderColor])
+  const { hex: borderHex, alpha: borderAlpha } = useMemo(
+    () => rgbaToHexAlpha(frameStyles.borderColor),
+    [frameStyles.borderColor],
+  )
 
   const handleShadowColorChange = (newHex: string) => {
     const rgb = hexToRgb(newHex)
@@ -42,7 +68,15 @@ export function FrameEffectsSettings() {
   const handleBorderColorChange = (newHex: string) => {
     const rgb = hexToRgb(newHex)
     if (rgb) {
-      const newRgbaColor = `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, 1)`
+      const newRgbaColor = `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, ${borderAlpha})`
+      updateFrameStyle({ borderColor: newRgbaColor })
+    }
+  }
+
+  const handleBorderOpacityChange = (newAlpha: number) => {
+    const rgb = hexToRgb(borderHex)
+    if (rgb) {
+      const newRgbaColor = `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, ${newAlpha})`
       updateFrameStyle({ borderColor: newRgbaColor })
     }
   }
@@ -205,8 +239,23 @@ export function FrameEffectsSettings() {
               onChange={(v) => handleStyleChange('borderWidth', v)}
             />
           </div>
-          <div>
+          <div className="grid grid-cols-2 gap-4">
             <ColorPicker label="Color" value={borderHex} onChange={handleBorderColorChange} />
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between">
+                <span className="text-sm text-muted-foreground">Opacity</span>
+                <span className="text-xs font-semibold text-primary tabular-nums">
+                  {Math.round(borderAlpha * 100)}%
+                </span>
+              </div>
+              <Slider
+                min={DEFAULTS.FRAME.BORDER.OPACITY.min}
+                max={DEFAULTS.FRAME.BORDER.OPACITY.max}
+                step={DEFAULTS.FRAME.BORDER.OPACITY.step}
+                value={borderAlpha}
+                onChange={handleBorderOpacityChange}
+              />
+            </div>
           </div>
         </div>
       </Collapse>

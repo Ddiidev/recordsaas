@@ -685,6 +685,7 @@ type RecordingProfile = {
   screenFps?: RecordingScreenFps
   webcamResolution?: RecordingResolution
   webcamFps?: RecordingWebcamFps
+  webcamSyncOffsetMs?: number
   audioCodec?: RecordingAudioCodec
   audioBitrateKbps?: RecordingAudioBitrateKbps
   audioSampleRate?: RecordingAudioSampleRate
@@ -695,6 +696,7 @@ type RecordingProfileRuntime = {
   screenFps: RecordingScreenFps
   webcamResolution: RecordingResolution
   webcamFps: RecordingWebcamFps
+  webcamSyncOffsetMs: number
   audioCodec: RecordingAudioCodec
   audioBitrateKbps: RecordingAudioBitrateKbps
   audioSampleRate: RecordingAudioSampleRate
@@ -703,6 +705,7 @@ type RecordingOutputOptions = {
   screenScale?: { width: number; height: number }
   screenFps?: RecordingScreenFps
   webcamFps?: number
+  webcamSyncOffsetMs?: number
   screenNeedsHwDownload?: boolean
   screenFrameTransferFilters?: string[]
   screenFrameTransferMode?: string
@@ -964,6 +967,9 @@ const normalizeRecordingResolution = (value: unknown, fallback: RecordingResolut
   return fallback
 }
 
+const normalizeWebcamSyncOffsetMs = (value: unknown): number =>
+  typeof value === 'number' && Number.isFinite(value) ? Math.round(Math.max(-10000, Math.min(value, 10000))) : 0
+
 const normalizeRecordingProfile = (value: RecordingProfile | null | undefined): RecordingProfileRuntime => {
   const isNative = value?.isNative === true || value?.id === 'native-adaptive'
   if (isNative) {
@@ -973,6 +979,7 @@ const normalizeRecordingProfile = (value: RecordingProfile | null | undefined): 
       screenFps: normalizeRecordingFps(value?.screenFps, 30),
       webcamResolution: 'native',
       webcamFps: 30,
+      webcamSyncOffsetMs: 0,
       audioCodec: normalizeRecordingAudioCodec(value?.audioCodec, 'aac'),
       audioBitrateKbps: normalizeRecordingAudioBitrate(value?.audioBitrateKbps, 192),
       audioSampleRate: normalizeRecordingAudioSampleRate(value?.audioSampleRate, 48000),
@@ -985,6 +992,7 @@ const normalizeRecordingProfile = (value: RecordingProfile | null | undefined): 
     screenFps: normalizeRecordingFps(value?.screenFps, 30),
     webcamResolution: normalizeRecordingResolution(value?.webcamResolution, 'native'),
     webcamFps: normalizeWebcamFps(value?.webcamFps, 'synced'),
+    webcamSyncOffsetMs: normalizeWebcamSyncOffsetMs(value?.webcamSyncOffsetMs),
     audioCodec: normalizeRecordingAudioCodec(value?.audioCodec, 'aac'),
     audioBitrateKbps: normalizeRecordingAudioBitrate(value?.audioBitrateKbps, 192),
     audioSampleRate: normalizeRecordingAudioSampleRate(value?.audioSampleRate, 48000),
@@ -1165,7 +1173,26 @@ const resolveWebcamInputOptions = async (
 /** Reads a finished file's duration straight from FFmpeg. */
 const probeMediaDurationSeconds = (filePath: string): Promise<number | null> =>
   new Promise((resolve) => {
-    const probe = spawn(FFMPEG_PATH, ['-hide_banner', '-i', filePath], { windowsHide: true })
+    const isRawAudio = ['.aac', '.mp3'].includes(path.extname(filePath).toLowerCase())
+    const probeArgs = isRawAudio
+      ? [
+          '-hide_banner',
+          '-nostats',
+          '-i',
+          filePath,
+          '-map',
+          '0:a:0',
+          '-c',
+          'copy',
+          '-f',
+          'null',
+          process.platform === 'win32' ? 'NUL' : '/dev/null',
+          '-progress',
+          'pipe:1',
+        ]
+      : ['-hide_banner', '-i', filePath]
+    const probe = spawn(FFMPEG_PATH, probeArgs, { windowsHide: true })
+    let stdout = ''
     let stderr = ''
     let settled = false
 
@@ -1185,11 +1212,19 @@ const probeMediaDurationSeconds = (filePath: string): Promise<number | null> =>
       settle(null)
     }, MEDIA_DURATION_PROBE_TIMEOUT_MS)
 
+    probe.stdout.on('data', (data: Buffer) => {
+      stdout += data.toString()
+    })
     probe.stderr.on('data', (data: Buffer) => {
       stderr += data.toString()
     })
     probe.once('error', () => settle(null))
     probe.once('close', () => {
+      if (isRawAudio) {
+        const matches = [...stdout.matchAll(/^out_time_us=(\d+)$/gm)]
+        const microseconds = Number(matches[matches.length - 1]?.[1])
+        return settle(Number.isFinite(microseconds) && microseconds > 0 ? microseconds / 1_000_000 : null)
+      }
       const match = stderr.match(/Duration:\s*(\d{2}):(\d{2}):(\d{2}(?:\.\d+)?)/)
       if (!match) return settle(null)
       const seconds = Number(match[1]) * 3600 + Number(match[2]) * 60 + Number(match[3])
@@ -2115,6 +2150,7 @@ async function startActualRecording(
     recordingAudioCodec: audioConfig.audioCodec,
     recordingAudioBitrateKbps: audioConfig.audioBitrateKbps,
     recordingAudioSampleRate: audioConfig.audioSampleRate,
+    webcamSyncOffsetMs: normalizeWebcamSyncOffsetMs(outputOptions.webcamSyncOffsetMs),
     takeModeEnabled,
     takeBoundaries: [],
     takeLastPtsSeconds: 0,
@@ -2796,7 +2832,12 @@ export async function startRecording(options: any) {
   const screenFps = recordingProfile.screenFps
   const screenEncoderStatus = await getScreenEncoderStatus()
   const webcamFps = webcam ? resolveWebcamFps(recordingProfile) : undefined
-  const outputOptions: RecordingOutputOptions = { screenFps, webcamFps, screenEncoderStatus }
+  const outputOptions: RecordingOutputOptions = {
+    screenFps,
+    webcamFps,
+    webcamSyncOffsetMs: recordingProfile.webcamSyncOffsetMs,
+    screenEncoderStatus,
+  }
   log.info('[RecordingManager] Received start recording request with options:', options)
   log.info('[RecordingManager] Using recording profile:', recordingProfile)
   log.info('[RecordingManager] Resolved screen encoder:', screenEncoderStatus)
@@ -3612,6 +3653,7 @@ async function processAndSaveMetadata(session: RecordingSession): Promise<boolea
       requestedScreenFps: session.requestedScreenFps,
       ffmpegVersion: getFFmpegVersionLine(),
       syncOffset: 0,
+      webcamSyncOffsetMs: normalizeWebcamSyncOffsetMs(session.webcamSyncOffsetMs),
       captureSourceOffsetsMs,
       cursorImages: Object.fromEntries(appState.runtimeCursorImageMap || []),
       events: finalEvents,
@@ -3651,6 +3693,7 @@ async function processAndSaveMetadata(session: RecordingSession): Promise<boolea
       requestedScreenFps: session.requestedScreenFps,
       ffmpegVersion: getFFmpegVersionLine(),
       syncOffset: 0,
+      webcamSyncOffsetMs: normalizeWebcamSyncOffsetMs(session.webcamSyncOffsetMs),
       captureSourceOffsetsMs: session.captureSourceOffsetsMs || {
         screen: 0,
         webcam: 0,

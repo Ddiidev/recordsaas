@@ -7,6 +7,7 @@ import type {
   ZoomRegion,
   SpeedRegion,
   CameraSwapRegion,
+  TemporalPropertiesRegion,
   SwapPresetDefaults,
   MediaAudioRegion,
   ChangeSoundRegion,
@@ -27,6 +28,10 @@ import {
 import { resolveMonitorForAssetTimeline } from '../../lib/floating-monitor'
 import { applyMediaAudioCutAdaptation } from '../../lib/media-audio-cuts'
 import { normalizeSwapVisibility, sameSwapParticipant } from '../../lib/swap'
+import {
+  captureTemporalMainScreenProperties,
+  captureTemporalWebcamProperties,
+} from '../../lib/temporal-properties'
 
 export const initialTimelineState: TimelineState = {
   timelineLanes: [createDefaultTimelineLane()],
@@ -35,6 +40,7 @@ export const initialTimelineState: TimelineState = {
   speedRegions: {},
   blurRegions: {},
   swapRegions: {},
+  temporalPropertiesRegions: {},
   mediaAudioRegions: {},
   changeSoundRegions: {},
   floatingMonitorRegions: {},
@@ -119,6 +125,7 @@ const getAllRegions = (state: {
   speedRegions: Record<string, SpeedRegion>
   blurRegions: Record<string, BlurRegion>
   swapRegions: Record<string, CameraSwapRegion>
+  temporalPropertiesRegions: Record<string, TemporalPropertiesRegion>
   mediaAudioRegions: Record<string, MediaAudioRegion>
   changeSoundRegions: Record<string, ChangeSoundRegion>
   floatingMonitorRegions: Record<string, FloatingMonitorRegion>
@@ -128,6 +135,7 @@ const getAllRegions = (state: {
   ...Object.values(state.speedRegions),
   ...Object.values(state.blurRegions),
   ...Object.values(state.swapRegions),
+  ...Object.values(state.temporalPropertiesRegions),
   ...Object.values(state.mediaAudioRegions),
   ...Object.values(state.changeSoundRegions),
   ...Object.values(state.floatingMonitorRegions),
@@ -148,11 +156,7 @@ const nextContentRootRegionStart = (
   return next
 }
 
-const defaultContentRootDuration = (
-  duration: number,
-  startTime: number,
-  nextRegionStart: number,
-): number => {
+const defaultContentRootDuration = (duration: number, startTime: number, nextRegionStart: number): number => {
   const maxEnd = Math.min(duration, nextRegionStart < Number.POSITIVE_INFINITY ? nextRegionStart : duration)
   return Math.max(
     TIMELINE.MINIMUM_REGION_DURATION,
@@ -167,6 +171,7 @@ const getRegionById = (
     speedRegions: Record<string, SpeedRegion>
     blurRegions: Record<string, BlurRegion>
     swapRegions: Record<string, CameraSwapRegion>
+    temporalPropertiesRegions: Record<string, TemporalPropertiesRegion>
     mediaAudioRegions: Record<string, MediaAudioRegion>
     changeSoundRegions: Record<string, ChangeSoundRegion>
     floatingMonitorRegions: Record<string, FloatingMonitorRegion>
@@ -178,6 +183,7 @@ const getRegionById = (
   state.speedRegions[id] ||
   state.blurRegions[id] ||
   state.swapRegions[id] ||
+  state.temporalPropertiesRegions[id] ||
   state.mediaAudioRegions[id] ||
   state.changeSoundRegions[id] ||
   state.floatingMonitorRegions[id] ||
@@ -230,6 +236,7 @@ const ensureRegionLaneIds = (state: {
   speedRegions: Record<string, SpeedRegion>
   blurRegions: Record<string, BlurRegion>
   swapRegions: Record<string, CameraSwapRegion>
+  temporalPropertiesRegions: Record<string, TemporalPropertiesRegion>
   mediaAudioRegions: Record<string, MediaAudioRegion>
   changeSoundRegions: Record<string, ChangeSoundRegion>
   floatingMonitorRegions: Record<string, FloatingMonitorRegion>
@@ -253,6 +260,7 @@ const recalculateZIndices = (state: {
   speedRegions: Record<string, SpeedRegion>
   blurRegions: Record<string, BlurRegion>
   swapRegions: Record<string, CameraSwapRegion>
+  temporalPropertiesRegions: Record<string, TemporalPropertiesRegion>
   mediaAudioRegions: Record<string, MediaAudioRegion>
   changeSoundRegions: Record<string, ChangeSoundRegion>
   floatingMonitorRegions: Record<string, FloatingMonitorRegion>
@@ -279,6 +287,8 @@ const recalculateZIndices = (state: {
         state.blurRegions[region.id].zIndex = newZIndex
       } else if (state.swapRegions[region.id]) {
         state.swapRegions[region.id].zIndex = newZIndex
+      } else if (state.temporalPropertiesRegions[region.id]) {
+        state.temporalPropertiesRegions[region.id].zIndex = newZIndex
       } else if (state.mediaAudioRegions[region.id]) {
         state.mediaAudioRegions[region.id].zIndex = newZIndex
       } else if (state.changeSoundRegions[region.id]) {
@@ -371,13 +381,7 @@ export const createTimelineSlice: Slice<TimelineState, TimelineActions> = (set, 
   moveRegionToLane: (regionId, laneId) => {
     set((state) => {
       const targetLane = state.timelineLanes.find((lane) => lane.id === laneId)
-      if (
-        !targetLane ||
-        targetLane.isContentRootLane ||
-        targetLane.isCutLane ||
-        targetLane.isChangeSoundLane
-      )
-        return
+      if (!targetLane || targetLane.isContentRootLane || targetLane.isCutLane || targetLane.isChangeSoundLane) return
       const region = getRegionById(state, regionId)
       if (!region) return
       region.laneId = laneId
@@ -658,15 +662,78 @@ export const createTimelineSlice: Slice<TimelineState, TimelineActions> = (set, 
       recalculateZIndices(state)
     })
   },
+  addTemporalPropertiesRegion: () => {
+    const state = get()
+    if (state.duration === 0 || state.assetTimelineEditing) return
+
+    const fallbackLaneId = getFallbackLaneId(state.timelineLanes)
+    const selectedRegion = state.selectedRegionId ? getRegionById(state, state.selectedRegionId) : null
+    const preferredLaneId = selectedRegion?.laneId || fallbackLaneId
+    const id = `temporal-properties-${Date.now()}`
+    const newRegion: TemporalPropertiesRegion = {
+      id,
+      type: 'temporal-properties',
+      laneId: preferredLaneId,
+      startTime: state.currentTime,
+      duration: Math.min(SWAP_REGION.DEFAULT_DURATION, Math.max(0, state.duration - state.currentTime)),
+      target: 'webcam',
+      webcam: captureTemporalWebcamProperties(
+        state.isWebcamVisible,
+        state.webcamLayout,
+        state.webcamPosition,
+        state.webcamStyles,
+      ),
+      mainScreen: captureTemporalMainScreenProperties(state.frameStyles),
+      transition: SWAP_REGION.TRANSITION.DEFAULT,
+      transitionDuration: SWAP_REGION.TRANSITION_DURATION.defaultValue,
+      zIndex: 0,
+    }
+
+    if (newRegion.duration < TIMELINE.MINIMUM_REGION_DURATION) {
+      newRegion.startTime = Math.max(0, state.duration - TIMELINE.MINIMUM_REGION_DURATION)
+      newRegion.duration = Math.min(TIMELINE.MINIMUM_REGION_DURATION, state.duration)
+    }
+
+    set((draft) => {
+      const allRegs = getAllRegions(draft)
+      const endTime = newRegion.startTime + newRegion.duration
+      const isOccupied = (laneId: string) =>
+        allRegs.some(
+          (region) =>
+            region.laneId === laneId &&
+            region.startTime < endTime &&
+            region.startTime + region.duration > newRegion.startTime,
+        )
+
+      let resolvedLaneId = newRegion.laneId
+      if (isOccupied(resolvedLaneId)) {
+        const freeLane = draft.timelineLanes.find((lane) => !isOccupied(lane.id))
+        if (freeLane) {
+          resolvedLaneId = freeLane.id
+        } else {
+          const normalizedLanes = normalizeTimelineLanes(draft.timelineLanes)
+          const nextOrder = normalizedLanes.length
+          resolvedLaneId = `lane-${Date.now()}`
+          draft.timelineLanes = [
+            ...normalizedLanes,
+            { id: resolvedLaneId, name: `Lane ${nextOrder + 1}`, order: nextOrder, visible: true, locked: false },
+          ]
+        }
+      }
+
+      newRegion.laneId = resolvedLaneId
+      draft.temporalPropertiesRegions[id] = newRegion
+      draft.selectedRegionId = id
+      recalculateZIndices(draft)
+    })
+  },
   addMediaAudioRegion: (params) => {
     const { mediaAudioClip, duration } = get()
     if (!mediaAudioClip || duration <= 0) return
 
     const fallbackLaneId = getFallbackLaneId(get().timelineLanes)
     const selectedRegion = get().selectedRegionId ? getRegionById(get(), get().selectedRegionId!) : null
-    const selectedLane = selectedRegion
-      ? get().timelineLanes.find((lane) => lane.id === selectedRegion.laneId)
-      : null
+    const selectedLane = selectedRegion ? get().timelineLanes.find((lane) => lane.id === selectedRegion.laneId) : null
     const preferredLaneId =
       params?.laneId ||
       (selectedLane && !selectedLane.isContentRootLane && !selectedLane.isCutLane && !selectedLane.isChangeSoundLane
@@ -787,9 +854,7 @@ export const createTimelineSlice: Slice<TimelineState, TimelineActions> = (set, 
 
     const fallbackLaneId = getFallbackLaneId(get().timelineLanes)
     const selectedRegion = get().selectedRegionId ? getRegionById(get(), get().selectedRegionId!) : null
-    const selectedLane = selectedRegion
-      ? get().timelineLanes.find((lane) => lane.id === selectedRegion.laneId)
-      : null
+    const selectedLane = selectedRegion ? get().timelineLanes.find((lane) => lane.id === selectedRegion.laneId) : null
     const preferredLaneId =
       params?.laneId ||
       (selectedLane && !selectedLane.isContentRootLane && !selectedLane.isCutLane && !selectedLane.isChangeSoundLane
@@ -965,6 +1030,9 @@ export const createTimelineSlice: Slice<TimelineState, TimelineActions> = (set, 
         case 'swap':
           state.swapRegions[duplicatedId] = duplicateTimelineRegion(source, duplicatedId)
           break
+        case 'temporal-properties':
+          state.temporalPropertiesRegions[duplicatedId] = duplicateTimelineRegion(source, duplicatedId)
+          break
         case 'media-audio':
           state.mediaAudioRegions[duplicatedId] = duplicateTimelineRegion(source, duplicatedId)
           break
@@ -1106,6 +1174,7 @@ export const createTimelineSlice: Slice<TimelineState, TimelineActions> = (set, 
       delete state.speedRegions[id]
       delete state.blurRegions[id]
       delete state.swapRegions[id]
+      delete state.temporalPropertiesRegions[id]
       delete state.mediaAudioRegions[id]
       delete state.changeSoundRegions[id]
       delete state.floatingMonitorRegions[id]

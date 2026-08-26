@@ -12,7 +12,7 @@ import {
 } from '../../../src/types/screen-encoder'
 import { getFFmpegPath } from '../lib/utils'
 
-type HardwareScreenEncoderVendor = Exclude<ScreenEncoderVendor, 'generic'>
+export type HardwareScreenEncoderVendor = Exclude<ScreenEncoderVendor, 'generic'>
 
 type GpuDevice = {
   vendor: HardwareScreenEncoderVendor
@@ -77,7 +77,7 @@ const parseVendorId = (value: unknown): number | null => {
   return Number.isFinite(parsed) ? parsed : null
 }
 
-const detectVendor = (value: unknown): HardwareScreenEncoderVendor | null => {
+export const detectVendor = (value: unknown): HardwareScreenEncoderVendor | null => {
   const vendorId = parseVendorId(value)
   if (vendorId === 0x10de) return 'nvidia'
   if (vendorId === 0x1002 || vendorId === 0x1022) return 'amd'

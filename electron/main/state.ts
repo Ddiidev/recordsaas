@@ -28,6 +28,8 @@ export interface RecordingSession {
   recordingAudioCodec?: 'aac' | 'mp3'
   recordingAudioBitrateKbps?: 128 | 192 | 320
   recordingAudioSampleRate?: 44100 | 48000
+  /** Positive values advance the webcam relative to the project timeline. */
+  webcamSyncOffsetMs?: number
   originalProjectPath?: string
   takeModeEnabled?: boolean
   takeBoundaries?: number[]

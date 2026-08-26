@@ -14,12 +14,24 @@ type SavedProjectListItem = {
   isLegacy: boolean
 }
 
+type RecordingDraftListItem = {
+  folderPath: string
+  metadataPath: string
+  screenVideoPath: string
+  webcamVideoPath?: string
+  audioPath?: string
+  systemAudioPath?: string
+  recordedAt: string
+  sizeBytes: number
+}
+
 type ImportProjectModalProps = {
   isOpen: boolean
   isImporting: boolean
   onClose: () => void
   onImportProject: (projectFilePath: string) => void
   onImportManually: () => void
+  onRecoverDraft: (draftFolderPath: string) => void
 }
 
 const formatProjectSize = (sizeBytes: number) => {
@@ -44,11 +56,16 @@ export function ImportProjectModal({
   onClose,
   onImportProject,
   onImportManually,
+  onRecoverDraft,
 }: ImportProjectModalProps) {
   const [projects, setProjects] = useState<SavedProjectListItem[]>([])
   const [rootPath, setRootPath] = useState('')
   const [isLoading, setIsLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [view, setView] = useState<'saved' | 'drafts'>('saved')
+  const [drafts, setDrafts] = useState<RecordingDraftListItem[]>([])
+  const [isDraftsLoading, setIsDraftsLoading] = useState(false)
+  const [draftsError, setDraftsError] = useState<string | null>(null)
 
   const dateFormatter = useMemo(
     () =>
@@ -91,14 +108,42 @@ export function ImportProjectModal({
     }
   }, [])
 
+  const loadDrafts = useCallback(async () => {
+    setIsDraftsLoading(true)
+    setDraftsError(null)
+
+    try {
+      const result = await window.electronAPI.listRecordingDrafts()
+      if (!result.success) {
+        setDrafts([])
+        setDraftsError(result.error || 'Could not load recording drafts.')
+        return
+      }
+
+      setDrafts(result.drafts || [])
+    } catch (loadError) {
+      console.error('Failed to load recording drafts:', loadError)
+      setDrafts([])
+      setDraftsError(loadError instanceof Error ? loadError.message : 'Could not load recording drafts.')
+    } finally {
+      setIsDraftsLoading(false)
+    }
+  }, [])
+
   useEffect(() => {
     if (!isOpen) return
+    setView('saved')
     void loadProjects()
   }, [isOpen, loadProjects])
 
+  const openDraftsView = () => {
+    setView('drafts')
+    void loadDrafts()
+  }
+
   if (!isOpen) return null
 
-  const isBusy = isLoading || isImporting
+  const isBusy = isLoading || isImporting || isDraftsLoading
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-background/80 p-4 backdrop-blur-xl">
@@ -116,10 +161,15 @@ export function ImportProjectModal({
               </span>
               <div className="min-w-0">
                 <h2 id="import-project-title" className="text-sm font-semibold text-foreground">
-                  Import Project
+                  {view === 'drafts' ? 'Recover recording draft' : 'Import Project'}
                 </h2>
-                <p className="mt-0.5 truncate text-xs text-muted-foreground" title={rootPath}>
-                  {rootPath || 'RecordSaaS folder'}
+                <p
+                  className="mt-0.5 truncate text-xs text-muted-foreground"
+                  title={view === 'drafts' ? '.recordsaas' : rootPath}
+                >
+                  {view === 'drafts'
+                    ? 'Unsaved recordings found in the draft folder'
+                    : rootPath || 'RecordSaaS folder'}
                 </p>
               </div>
             </div>
@@ -131,11 +181,11 @@ export function ImportProjectModal({
               variant="secondary"
               size="icon"
               className="h-8 w-8 rounded-lg"
-              onClick={() => void loadProjects()}
+              onClick={() => void (view === 'drafts' ? loadDrafts() : loadProjects())}
               disabled={isBusy}
-              aria-label="Refresh projects"
+              aria-label="Refresh list"
             >
-              <Refresh className={cn('h-4 w-4', isLoading && 'animate-spin')} />
+              <Refresh className={cn('h-4 w-4', (isLoading || isDraftsLoading) && 'animate-spin')} />
             </Button>
             <Button
               type="button"
@@ -152,7 +202,58 @@ export function ImportProjectModal({
         </div>
 
         <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
-          {isLoading ? (
+          {view === 'drafts' ? (
+            isLoading || isDraftsLoading ? (
+              <div className="flex min-h-64 items-center justify-center text-sm text-muted-foreground">
+                <Loader2 className="mr-2 h-4 w-4 animate-spin text-primary" /> Loading drafts...
+              </div>
+            ) : draftsError ? (
+              <div className="flex min-h-64 flex-col items-center justify-center text-center">
+                <Movie className="h-9 w-9 text-muted-foreground" />
+                <p className="mt-3 max-w-sm text-sm text-muted-foreground">{draftsError}</p>
+              </div>
+            ) : drafts.length === 0 ? (
+              <div className="flex min-h-64 flex-col items-center justify-center text-center">
+                <Movie className="h-9 w-9 text-muted-foreground" />
+                <p className="mt-3 text-sm font-medium text-foreground">No recording drafts found</p>
+                <p className="mt-1 max-w-sm text-xs text-muted-foreground">
+                  Unsaved recordings in the .recordsaas draft folder will appear here for recovery. A draft needs a
+                  metadata file and at least one video.
+                </p>
+              </div>
+            ) : (
+              <div className="grid gap-2">
+                {drafts.map((draft) => (
+                  <button
+                    key={draft.folderPath}
+                    type="button"
+                    className="group grid min-h-24 grid-cols-[132px_minmax(0,1fr)] gap-4 rounded-lg border border-border bg-background/70 p-2 text-left transition-colors hover:border-primary/50 hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60"
+                    onClick={() => onRecoverDraft(draft.folderPath)}
+                    disabled={isImporting}
+                  >
+                    <div className="relative h-20 overflow-hidden rounded-md border border-border bg-muted">
+                      <div className="flex h-full w-full items-center justify-center bg-muted text-muted-foreground">
+                        <Movie className="h-7 w-7" />
+                      </div>
+                      <span className="absolute bottom-1 left-1 rounded-md border border-primary/30 bg-background/90 px-1.5 py-0.5 text-[10px] font-medium text-primary">
+                        Draft
+                      </span>
+                    </div>
+
+                    <div className="min-w-0 self-center">
+                      <p className="truncate text-sm font-semibold text-foreground">{draft.folderPath.split(/[\\/]/).pop()}</p>
+                      <p className="mt-1 text-xs text-muted-foreground">
+                        {formatProjectDate(draft.recordedAt)} · {formatProjectSize(draft.sizeBytes)}
+                      </p>
+                      <p className="mt-2 truncate text-[11px] text-muted-foreground/80" title={draft.folderPath}>
+                        {draft.folderPath}
+                      </p>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )
+          ) : isLoading ? (
             <div className="flex min-h-64 items-center justify-center text-sm text-muted-foreground">
               <Loader2 className="mr-2 h-4 w-4 animate-spin text-primary" /> Loading projects...
             </div>
@@ -214,14 +315,37 @@ export function ImportProjectModal({
         </div>
 
         <div className="flex items-center justify-between gap-3 border-t border-border/70 px-5 py-3">
-          <button
-            type="button"
-            className="text-xs font-medium text-primary underline-offset-4 hover:underline disabled:pointer-events-none disabled:opacity-60"
-            onClick={onImportManually}
-            disabled={isBusy}
-          >
-            Import manually
-          </button>
+          <div className="flex items-center gap-4">
+            {view === 'drafts' ? (
+              <button
+                type="button"
+                className="text-xs font-medium text-muted-foreground underline-offset-4 hover:underline disabled:pointer-events-none disabled:opacity-60"
+                onClick={() => setView('saved')}
+                disabled={isBusy}
+              >
+                Back to saved projects
+              </button>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  className="text-xs font-medium text-primary underline-offset-4 hover:underline disabled:pointer-events-none disabled:opacity-60"
+                  onClick={onImportManually}
+                  disabled={isBusy}
+                >
+                  Import manually
+                </button>
+                <button
+                  type="button"
+                  className="text-xs font-medium text-muted-foreground underline-offset-4 hover:underline disabled:pointer-events-none disabled:opacity-60"
+                  onClick={openDraftsView}
+                  disabled={isBusy}
+                >
+                  Recover recording draft
+                </button>
+              </>
+            )}
+          </div>
           {isImporting && (
             <div className="flex items-center text-xs text-muted-foreground">
               <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin text-primary" /> Opening project...

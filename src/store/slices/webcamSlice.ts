@@ -16,7 +16,7 @@ export const initialWebcamState: WebcamState = {
   webcamPosition: { pos: 'bottom-right' },
   webcamStyles: {
     shape: 'square',
-    borderRadius: 35,
+    borderRadius: DEFAULTS.CAMERA.STYLE.RADIUS.defaultValue,
     size: 30,
     sizeOnZoom: DEFAULTS.CAMERA.PLACEMENT.SIZE_ON_ZOOM.defaultValue,
     shadowBlur: 20,

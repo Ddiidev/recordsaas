@@ -3,6 +3,7 @@ import { useShallow } from 'zustand/react/shallow'
 import {
   ArrowsUpRight,
   Circle,
+  Clock,
   DeviceComputerCamera,
   DeviceComputerCameraOff,
   Eye,
@@ -17,7 +18,13 @@ import {
   Wand,
   ZoomIn,
 } from '@icons'
-import type { WebcamLayoutMode, WebcamPosition } from '../../../types'
+import type {
+  CaptureSourceOffsetsMs,
+  WebcamLayout,
+  WebcamLayoutMode,
+  WebcamPosition,
+  WebcamStyles,
+} from '../../../types'
 import { DEFAULTS } from '../../../lib/constants'
 import { normalizeWebcamCrop } from '../../../lib/webcam'
 import { cn, hexToRgb, rgbaToHexAlpha } from '../../../lib/utils'
@@ -87,6 +94,55 @@ const ValueSlider = ({
   </div>
 )
 
+const WEBCAM_SYNC_OFFSET = { min: -2000, max: 2000, step: 10 }
+
+const WebcamSyncOffsetControl = ({
+  offsetMs,
+  onChange,
+}: {
+  offsetMs: number
+  onChange: (offsetMs: number) => void
+}) => (
+  <ControlGroup label="Synchronization" icon={<Clock className="h-4 w-4 text-primary" />}>
+    <div className="space-y-2">
+      <div className="flex items-center justify-between gap-3">
+        <span className="text-sm text-muted-foreground">Webcam offset</span>
+        <span className="text-xs font-semibold tabular-nums text-primary">
+          {offsetMs > 0 ? '+' : ''}
+          {offsetMs} ms
+        </span>
+      </div>
+      <div className="flex items-center gap-3">
+        <div className="flex-1">
+          <Slider
+            min={WEBCAM_SYNC_OFFSET.min}
+            max={WEBCAM_SYNC_OFFSET.max}
+            step={WEBCAM_SYNC_OFFSET.step}
+            value={offsetMs}
+            onChange={onChange}
+          />
+        </div>
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => onChange(0)}
+          disabled={offsetMs === 0}
+          className="h-8 flex-shrink-0 px-2 text-xs"
+        >
+          Reset
+        </Button>
+      </div>
+      <p className="text-xs text-muted-foreground">
+        {offsetMs > 0
+          ? 'A webcam aparece mais cedo no vídeo.'
+          : offsetMs < 0
+            ? 'A webcam aparece mais tarde no vídeo.'
+            : 'Sem deslocamento manual; ideal para webcam nativa.'}
+      </p>
+    </div>
+  </ControlGroup>
+)
+
 const layoutModes: Array<{
   mode: WebcamLayoutMode
   label: string
@@ -114,41 +170,42 @@ const shapeOptions = [
   { shape: 'phone' as const, label: 'Phone', icon: <Phone className="h-5 w-4" /> },
 ]
 
-export function CameraSettings() {
-  const store = useEditorStore(
-    useShallow((state) => ({
-      webcamVideoUrl: state.webcamVideoUrl,
-      currentTime: state.currentTime,
-      captureSourceOffsetsMs: state.captureSourceOffsetsMs,
-      isWebcamVisible: state.isWebcamVisible,
-      webcamLayout: state.webcamLayout,
-      webcamPosition: state.webcamPosition,
-      webcamStyles: state.webcamStyles,
-      setWebcamVisibility: state.setWebcamVisibility,
-      updateWebcamLayout: state.updateWebcamLayout,
-      setWebcamPosition: state.setWebcamPosition,
-      updateWebcamStyle: state.updateWebcamStyle,
-    })),
-  )
+export interface CameraSettingsControlsProps {
+  webcamVideoUrl: string
+  currentTime: number
+  captureSourceOffsetsMs: CaptureSourceOffsetsMs
+  webcamSyncOffsetMs?: number
+  isWebcamVisible: boolean
+  webcamLayout: WebcamLayout
+  webcamPosition: WebcamPosition
+  webcamStyles: WebcamStyles
+  setWebcamVisibility: (isVisible: boolean) => void
+  updateWebcamLayout: (layout: Partial<WebcamLayout>) => void
+  setWebcamPosition: (position: WebcamPosition) => void
+  updateWebcamStyle: (style: Partial<WebcamStyles>) => void
+}
 
-  const {
-    webcamVideoUrl,
-    currentTime,
-    captureSourceOffsetsMs,
-    isWebcamVisible,
-    webcamLayout,
-    webcamPosition,
-    webcamStyles,
-    setWebcamVisibility,
-    updateWebcamLayout,
-    setWebcamPosition,
-    updateWebcamStyle,
-  } = store
-
+export function CameraSettingsControls({
+  webcamVideoUrl,
+  currentTime,
+  captureSourceOffsetsMs,
+  webcamSyncOffsetMs = 0,
+  isWebcamVisible,
+  webcamLayout,
+  webcamPosition,
+  webcamStyles,
+  setWebcamVisibility,
+  updateWebcamLayout,
+  setWebcamPosition,
+  updateWebcamStyle,
+}: CameraSettingsControlsProps) {
   const isOverlayLayout = webcamLayout.mode === 'overlay'
   const isCircle = webcamStyles.shape === 'circle'
   const screenWidthPercent = 100 - webcamLayout.webcamWidthPercent
-  const webcamSourceTime = currentTime + Math.max(0, captureSourceOffsetsMs?.webcam || 0) / 1000
+  const webcamSourceTime = Math.max(
+    0,
+    currentTime + Math.max(0, captureSourceOffsetsMs?.webcam || 0) / 1000 + webcamSyncOffsetMs / 1000,
+  )
 
   const { hex: shadowHex, alpha: shadowAlpha } = useMemo(
     () => rgbaToHexAlpha(webcamStyles.shadowColor),
@@ -215,28 +272,369 @@ export function CameraSettings() {
       shadowColor: DEFAULTS.CAMERA.EFFECTS.DEFAULT_COLOR_RGBA,
     })
 
-  if (!webcamVideoUrl) {
-    return (
-      <div className="h-full flex flex-col">
-        <div className="border-b border-sidebar-border p-6">
-          <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-primary/10">
-              <DeviceComputerCamera className="h-5 w-5 text-primary" />
-            </div>
-            <div>
-              <h2 className="text-lg font-semibold text-sidebar-foreground">Camera Settings</h2>
-              <p className="text-sm text-muted-foreground">Adjust your webcam layout and style</p>
-            </div>
+  return (
+    <div className="space-y-6">
+      <ControlGroup label="Visibility" icon={<Eye className="h-4 w-4 text-primary" />}>
+        <div className="flex items-center justify-between rounded-lg border border-sidebar-border bg-sidebar-accent/30 p-3">
+          <span className="text-sm font-medium text-sidebar-foreground">Visible</span>
+          <Switch
+            checked={isWebcamVisible}
+            onCheckedChange={setWebcamVisibility}
+            className="data-[state=on]:bg-primary"
+          />
+        </div>
+      </ControlGroup>
+
+      <Collapse
+        title="Layout"
+        description="Choose how webcam and screen share the frame"
+        icon={<Rectangle />}
+        defaultOpen
+        onReset={resetLayout}
+      >
+        <div className="space-y-6">
+          <div className="grid grid-cols-2 gap-2">
+            {layoutModes.map(({ mode, label, description, icon }) => (
+              <Button
+                key={mode}
+                variant="ghost"
+                onClick={() => updateWebcamLayout({ mode })}
+                className={layoutButtonClass(webcamLayout.mode === mode)}
+              >
+                <span className="flex w-full items-center gap-2 text-sm font-medium">
+                  {icon}
+                  {label}
+                </span>
+                <span className="mt-1 block w-full text-xs leading-relaxed text-muted-foreground">{description}</span>
+              </Button>
+            ))}
+          </div>
+
+          {!isOverlayLayout && (
+            <>
+              <div className="grid grid-cols-2 gap-2">
+                {(['left', 'right'] as const).map((side) => (
+                  <Button
+                    key={side}
+                    variant="ghost"
+                    onClick={() => updateWebcamLayout({ side })}
+                    className={layoutButtonClass(webcamLayout.side === side)}
+                  >
+                    <span className="text-sm font-medium capitalize">{side}</span>
+                  </Button>
+                ))}
+              </div>
+              <div className="space-y-3">
+                <label className="flex items-center justify-between text-sm font-medium text-sidebar-foreground">
+                  <span>Split</span>
+                  <span className="text-xs font-semibold tabular-nums text-primary">
+                    {screenWidthPercent} / {webcamLayout.webcamWidthPercent}
+                  </span>
+                </label>
+                <Slider
+                  min={DEFAULTS.CAMERA.LAYOUT.WIDTH_PERCENT.min}
+                  max={DEFAULTS.CAMERA.LAYOUT.WIDTH_PERCENT.max}
+                  step={DEFAULTS.CAMERA.LAYOUT.WIDTH_PERCENT.step}
+                  value={webcamLayout.webcamWidthPercent}
+                  onChange={(value) => updateWebcamLayout({ webcamWidthPercent: value })}
+                />
+              </div>
+            </>
+          )}
+
+          <div className="rounded-lg border border-border/70 bg-muted/30 p-3 text-xs text-muted-foreground">
+            {isOverlayLayout
+              ? 'Overlay keeps smart position, size, and zoom behavior.'
+              : 'Side-by-side keeps style and effects active, and swap expands the webcam while hiding the screen.'}
           </div>
         </div>
-        <DisabledPanelPlaceholder
-          icon={<DeviceComputerCameraOff className="h-8 w-8 text-muted-foreground" />}
-          title="No Webcam Recorded"
-          message="These settings are unavailable because a webcam was not included in this recording."
-        />
-      </div>
-    )
-  }
+      </Collapse>
+
+      <Collapse title="Style" description="Change shape, border, and orientation" icon={<Photo />} onReset={resetStyle}>
+        <div className="space-y-6">
+          <div className="grid grid-cols-2 gap-2">
+            {shapeOptions.map(({ shape, label, icon }) => (
+              <Button
+                key={shape}
+                variant="ghost"
+                onClick={() => updateWebcamStyle({ shape })}
+                className={shapeButtonClass(webcamStyles.shape === shape)}
+              >
+                <div className="flex flex-col items-center gap-2">
+                  {icon}
+                  <span className="text-xs font-medium">{label}</span>
+                </div>
+              </Button>
+            ))}
+          </div>
+
+          <ValueSlider
+            label="Corner Radius"
+            value={webcamStyles.borderRadius}
+            min={DEFAULTS.CAMERA.STYLE.RADIUS.min}
+            max={DEFAULTS.CAMERA.STYLE.RADIUS.max}
+            step={DEFAULTS.CAMERA.STYLE.RADIUS.step}
+            suffix="px"
+            onChange={(value) => updateWebcamStyle({ borderRadius: value })}
+            disabled={isCircle}
+          />
+
+          <div className="flex items-center justify-between text-sm font-medium text-sidebar-foreground">
+            <span className="flex items-center gap-2.5">
+              <SquareToggle className="h-4 w-4 text-primary" />
+              Flip Horizontal
+            </span>
+            <Switch
+              checked={webcamStyles.isFlipped}
+              onCheckedChange={(value) => updateWebcamStyle({ isFlipped: value })}
+            />
+          </div>
+
+          <div className="space-y-4">
+            <div className="flex items-center justify-between text-sm font-medium text-sidebar-foreground">
+              <span className="flex items-center gap-2.5">
+                <Square className="h-4 w-4 text-primary" />
+                Border
+              </span>
+              <Switch checked={webcamStyles.border} onCheckedChange={(value) => updateWebcamStyle({ border: value })} />
+            </div>
+            {webcamStyles.border && (
+              <div className="space-y-4 pl-7">
+                <ValueSlider
+                  label="Thickness"
+                  value={webcamStyles.borderWidth}
+                  min={DEFAULTS.CAMERA.STYLE.BORDER.WIDTH.min}
+                  max={DEFAULTS.CAMERA.STYLE.BORDER.WIDTH.max}
+                  step={DEFAULTS.CAMERA.STYLE.BORDER.WIDTH.step}
+                  suffix="px"
+                  onChange={(value) => updateWebcamStyle({ borderWidth: value })}
+                />
+                <div className="grid grid-cols-2 gap-4">
+                  <ColorPicker
+                    label="Color"
+                    value={borderHex}
+                    onChange={(value) => updateRgbaColor(value, borderAlpha, 'borderColor')}
+                  />
+                  <ValueSlider
+                    label="Opacity"
+                    value={borderAlpha}
+                    min={0}
+                    max={1}
+                    step={0.01}
+                    displayValue={`${Math.round(borderAlpha * 100)}%`}
+                    onChange={(value) => updateRgbaColor(borderHex, value, 'borderColor')}
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      </Collapse>
+
+      <Collapse
+        title="Placement"
+        description="Adjust overlay size and position"
+        icon={<TransformPointBottomLeftIcon />}
+        onReset={resetPlacement}
+      >
+        {isOverlayLayout ? (
+          <div className="space-y-6">
+            <ValueSlider
+              label="Size (Normal)"
+              value={webcamStyles.size}
+              min={DEFAULTS.CAMERA.PLACEMENT.SIZE.min}
+              max={DEFAULTS.CAMERA.PLACEMENT.SIZE.max}
+              step={DEFAULTS.CAMERA.PLACEMENT.SIZE.step}
+              suffix="%"
+              onChange={(value) => updateWebcamStyle({ size: value })}
+            />
+            <ValueSlider
+              label="Size (Zoomed)"
+              value={webcamStyles.sizeOnZoom}
+              min={DEFAULTS.CAMERA.PLACEMENT.SIZE_ON_ZOOM.min}
+              max={DEFAULTS.CAMERA.PLACEMENT.SIZE_ON_ZOOM.max}
+              step={DEFAULTS.CAMERA.PLACEMENT.SIZE_ON_ZOOM.step}
+              suffix="%"
+              onChange={(value) => updateWebcamStyle({ sizeOnZoom: value })}
+            />
+            <div className="flex items-center justify-between text-sm font-medium text-sidebar-foreground">
+              <span className="flex items-center gap-2.5">
+                <ZoomIn className="h-4 w-4 text-primary" />
+                Scale on Zoom
+              </span>
+              <Switch
+                checked={webcamStyles.scaleOnZoom}
+                onCheckedChange={(value) => updateWebcamStyle({ scaleOnZoom: value })}
+              />
+            </div>
+            <div className="flex items-center justify-between text-sm font-medium text-sidebar-foreground">
+              <span className="flex items-center gap-2.5">
+                <ArrowsUpRight className="h-4 w-4 text-primary" />
+                Smart Position
+              </span>
+              <Switch
+                checked={webcamStyles.smartPosition}
+                onCheckedChange={(value) => updateWebcamStyle({ smartPosition: value })}
+              />
+            </div>
+            <div className="space-y-3">
+              <label className="text-sm font-medium text-sidebar-foreground">Position</label>
+              <div className="relative aspect-video w-full rounded-lg border border-border bg-muted/50 p-2">
+                {positions.map(({ pos, classes }) => (
+                  <button
+                    key={pos}
+                    onClick={() => setWebcamPosition({ pos })}
+                    className={cn(
+                      'absolute flex h-8 w-8 items-center justify-center rounded-lg transition-all hover:bg-accent',
+                      classes,
+                    )}
+                    aria-label={pos}
+                  >
+                    <div
+                      className={cn(
+                        'h-4 w-4 rounded-md border-2',
+                        webcamPosition.pos === pos
+                          ? 'border-primary bg-primary'
+                          : 'border-muted-foreground/50 bg-transparent',
+                      )}
+                    />
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        ) : (
+          <div className="rounded-lg border border-border/70 bg-muted/30 p-3 text-xs text-muted-foreground">
+            Side-by-side uses the selected split and side, so overlay size and smart position stay disabled here.
+          </div>
+        )}
+      </Collapse>
+
+      <Collapse
+        title="Crop"
+        description="Trim the webcam source with preview handles"
+        icon={<Marquee2 />}
+        onReset={resetCrop}
+      >
+        <div className="space-y-6">
+          <WebcamCropEditor
+            sourceUrl={webcamVideoUrl}
+            currentTime={webcamSourceTime}
+            crop={webcamStyles.crop}
+            onUpdateCrop={updateCrop}
+          />
+          <div className="grid grid-cols-2 gap-4">
+            <ValueSlider
+              label="Top"
+              value={webcamStyles.crop.top}
+              min={DEFAULTS.CAMERA.CROP.TOP.min}
+              max={DEFAULTS.CAMERA.CROP.TOP.max}
+              step={DEFAULTS.CAMERA.CROP.TOP.step}
+              displayValue={`${Math.round(webcamStyles.crop.top * 100)}%`}
+              onChange={(value) => updateCrop({ top: value })}
+            />
+            <ValueSlider
+              label="Right"
+              value={webcamStyles.crop.right}
+              min={DEFAULTS.CAMERA.CROP.RIGHT.min}
+              max={DEFAULTS.CAMERA.CROP.RIGHT.max}
+              step={DEFAULTS.CAMERA.CROP.RIGHT.step}
+              displayValue={`${Math.round(webcamStyles.crop.right * 100)}%`}
+              onChange={(value) => updateCrop({ right: value })}
+            />
+            <ValueSlider
+              label="Bottom"
+              value={webcamStyles.crop.bottom}
+              min={DEFAULTS.CAMERA.CROP.BOTTOM.min}
+              max={DEFAULTS.CAMERA.CROP.BOTTOM.max}
+              step={DEFAULTS.CAMERA.CROP.BOTTOM.step}
+              displayValue={`${Math.round(webcamStyles.crop.bottom * 100)}%`}
+              onChange={(value) => updateCrop({ bottom: value })}
+            />
+            <ValueSlider
+              label="Left"
+              value={webcamStyles.crop.left}
+              min={DEFAULTS.CAMERA.CROP.LEFT.min}
+              max={DEFAULTS.CAMERA.CROP.LEFT.max}
+              step={DEFAULTS.CAMERA.CROP.LEFT.step}
+              displayValue={`${Math.round(webcamStyles.crop.left * 100)}%`}
+              onChange={(value) => updateCrop({ left: value })}
+            />
+          </div>
+        </div>
+      </Collapse>
+
+      <Collapse title="Effects" description="Add depth to the webcam surface" icon={<Wand />} onReset={resetEffects}>
+        <div className="space-y-4">
+          <ValueSlider
+            label="Blur"
+            value={webcamStyles.shadowBlur}
+            min={DEFAULTS.CAMERA.EFFECTS.BLUR.min}
+            max={DEFAULTS.CAMERA.EFFECTS.BLUR.max}
+            step={DEFAULTS.CAMERA.EFFECTS.BLUR.step}
+            suffix="px"
+            onChange={(value) => updateWebcamStyle({ shadowBlur: value })}
+          />
+          <div className="grid grid-cols-2 gap-4">
+            <ValueSlider
+              label="Offset X"
+              value={webcamStyles.shadowOffsetX}
+              min={DEFAULTS.CAMERA.EFFECTS.OFFSET_X.min}
+              max={DEFAULTS.CAMERA.EFFECTS.OFFSET_X.max}
+              step={DEFAULTS.CAMERA.EFFECTS.OFFSET_X.step}
+              suffix="px"
+              onChange={(value) => updateWebcamStyle({ shadowOffsetX: value })}
+            />
+            <ValueSlider
+              label="Offset Y"
+              value={webcamStyles.shadowOffsetY}
+              min={DEFAULTS.CAMERA.EFFECTS.OFFSET_Y.min}
+              max={DEFAULTS.CAMERA.EFFECTS.OFFSET_Y.max}
+              step={DEFAULTS.CAMERA.EFFECTS.OFFSET_Y.step}
+              suffix="px"
+              onChange={(value) => updateWebcamStyle({ shadowOffsetY: value })}
+            />
+          </div>
+          <div className="grid grid-cols-2 gap-4">
+            <ColorPicker
+              label="Color"
+              value={shadowHex}
+              onChange={(value) => updateRgbaColor(value, shadowAlpha, 'shadowColor')}
+            />
+            <ValueSlider
+              label="Opacity"
+              value={shadowAlpha}
+              min={0}
+              max={1}
+              step={0.01}
+              displayValue={`${Math.round(shadowAlpha * 100)}%`}
+              onChange={(value) => updateRgbaColor(shadowHex, value, 'shadowColor')}
+            />
+          </div>
+        </div>
+      </Collapse>
+    </div>
+  )
+}
+
+export function CameraSettings() {
+  const store = useEditorStore(
+    useShallow((state) => ({
+      webcamVideoUrl: state.webcamVideoUrl,
+      currentTime: state.currentTime,
+      captureSourceOffsetsMs: state.captureSourceOffsetsMs,
+      webcamSyncOffsetMs: state.webcamSyncOffsetMs,
+      isWebcamVisible: state.isWebcamVisible,
+      webcamLayout: state.webcamLayout,
+      webcamPosition: state.webcamPosition,
+      webcamStyles: state.webcamStyles,
+      setWebcamVisibility: state.setWebcamVisibility,
+      updateWebcamLayout: state.updateWebcamLayout,
+      setWebcamPosition: state.setWebcamPosition,
+      updateWebcamStyle: state.updateWebcamStyle,
+      setWebcamSyncOffsetMs: state.setWebcamSyncOffsetMs,
+    })),
+  )
 
   return (
     <div className="h-full flex flex-col">
@@ -252,355 +650,23 @@ export function CameraSettings() {
         </div>
       </div>
 
-      <div className="flex-1 space-y-6 overflow-y-auto p-6 stable-scrollbar">
-        <ControlGroup label="Visibility" icon={<Eye className="h-4 w-4 text-primary" />}>
-          <div className="flex items-center justify-between rounded-lg border border-sidebar-border bg-sidebar-accent/30 p-3">
-            <span className="text-sm font-medium text-sidebar-foreground">Visible</span>
-            <Switch
-              checked={isWebcamVisible}
-              onCheckedChange={setWebcamVisibility}
-              className="data-[state=on]:bg-primary"
-            />
-          </div>
-        </ControlGroup>
-
-        <Collapse
-          title="Layout"
-          description="Choose how webcam and screen share the frame"
-          icon={<Rectangle />}
-          defaultOpen
-          onReset={resetLayout}
-        >
+      {!store.webcamVideoUrl ? (
+        <DisabledPanelPlaceholder
+          icon={<DeviceComputerCameraOff className="h-8 w-8 text-muted-foreground" />}
+          title="No Webcam Recorded"
+          message="These settings are unavailable because a webcam was not included in this recording."
+        />
+      ) : (
+        <div className="flex-1 overflow-y-auto p-6 stable-scrollbar">
           <div className="space-y-6">
-            <div className="grid grid-cols-2 gap-2">
-              {layoutModes.map(({ mode, label, description, icon }) => (
-                <Button
-                  key={mode}
-                  variant="ghost"
-                  onClick={() => updateWebcamLayout({ mode })}
-                  className={layoutButtonClass(webcamLayout.mode === mode)}
-                >
-                  <span className="flex w-full items-center gap-2 text-sm font-medium">
-                    {icon}
-                    {label}
-                  </span>
-                  <span className="mt-1 block w-full text-xs leading-relaxed text-muted-foreground">{description}</span>
-                </Button>
-              ))}
-            </div>
-
-            {!isOverlayLayout && (
-              <>
-                <div className="grid grid-cols-2 gap-2">
-                  {(['left', 'right'] as const).map((side) => (
-                    <Button
-                      key={side}
-                      variant="ghost"
-                      onClick={() => updateWebcamLayout({ side })}
-                      className={layoutButtonClass(webcamLayout.side === side)}
-                    >
-                      <span className="text-sm font-medium capitalize">{side}</span>
-                    </Button>
-                  ))}
-                </div>
-                <div className="space-y-3">
-                  <label className="flex items-center justify-between text-sm font-medium text-sidebar-foreground">
-                    <span>Split</span>
-                    <span className="text-xs font-semibold tabular-nums text-primary">
-                      {screenWidthPercent} / {webcamLayout.webcamWidthPercent}
-                    </span>
-                  </label>
-                  <Slider
-                    min={DEFAULTS.CAMERA.LAYOUT.WIDTH_PERCENT.min}
-                    max={DEFAULTS.CAMERA.LAYOUT.WIDTH_PERCENT.max}
-                    step={DEFAULTS.CAMERA.LAYOUT.WIDTH_PERCENT.step}
-                    value={webcamLayout.webcamWidthPercent}
-                    onChange={(value) => updateWebcamLayout({ webcamWidthPercent: value })}
-                  />
-                </div>
-              </>
-            )}
-
-            <div className="rounded-lg border border-border/70 bg-muted/30 p-3 text-xs text-muted-foreground">
-              {isOverlayLayout
-                ? 'Overlay keeps smart position, size, and zoom behavior.'
-                : 'Side-by-side keeps style and effects active, and swap expands the webcam while hiding the screen.'}
-            </div>
-          </div>
-        </Collapse>
-
-        <Collapse
-          title="Style"
-          description="Change shape, border, and orientation"
-          icon={<Photo />}
-          onReset={resetStyle}
-        >
-          <div className="space-y-6">
-            <div className="grid grid-cols-2 gap-2">
-              {shapeOptions.map(({ shape, label, icon }) => (
-                <Button
-                  key={shape}
-                  variant="ghost"
-                  onClick={() => updateWebcamStyle({ shape })}
-                  className={shapeButtonClass(webcamStyles.shape === shape)}
-                >
-                  <div className="flex flex-col items-center gap-2">
-                    {icon}
-                    <span className="text-xs font-medium">{label}</span>
-                  </div>
-                </Button>
-              ))}
-            </div>
-
-            <ValueSlider
-              label="Corner Radius"
-              value={isCircle ? 50 : webcamStyles.borderRadius}
-              min={DEFAULTS.CAMERA.STYLE.RADIUS.min}
-              max={DEFAULTS.CAMERA.STYLE.RADIUS.max}
-              step={DEFAULTS.CAMERA.STYLE.RADIUS.step}
-              suffix="%"
-              onChange={(value) => updateWebcamStyle({ borderRadius: value })}
-              disabled={isCircle}
+            <WebcamSyncOffsetControl
+              offsetMs={store.webcamSyncOffsetMs}
+              onChange={store.setWebcamSyncOffsetMs}
             />
-
-            <div className="flex items-center justify-between text-sm font-medium text-sidebar-foreground">
-              <span className="flex items-center gap-2.5">
-                <SquareToggle className="h-4 w-4 text-primary" />
-                Flip Horizontal
-              </span>
-              <Switch
-                checked={webcamStyles.isFlipped}
-                onCheckedChange={(value) => updateWebcamStyle({ isFlipped: value })}
-              />
-            </div>
-
-            <div className="space-y-4">
-              <div className="flex items-center justify-between text-sm font-medium text-sidebar-foreground">
-                <span className="flex items-center gap-2.5">
-                  <Square className="h-4 w-4 text-primary" />
-                  Border
-                </span>
-                <Switch
-                  checked={webcamStyles.border}
-                  onCheckedChange={(value) => updateWebcamStyle({ border: value })}
-                />
-              </div>
-              {webcamStyles.border && (
-                <div className="space-y-4 pl-7">
-                  <ValueSlider
-                    label="Thickness"
-                    value={webcamStyles.borderWidth}
-                    min={DEFAULTS.CAMERA.STYLE.BORDER.WIDTH.min}
-                    max={DEFAULTS.CAMERA.STYLE.BORDER.WIDTH.max}
-                    step={DEFAULTS.CAMERA.STYLE.BORDER.WIDTH.step}
-                    suffix="px"
-                    onChange={(value) => updateWebcamStyle({ borderWidth: value })}
-                  />
-                  <div className="grid grid-cols-2 gap-4">
-                    <ColorPicker
-                      label="Color"
-                      value={borderHex}
-                      onChange={(value) => updateRgbaColor(value, borderAlpha, 'borderColor')}
-                    />
-                    <ValueSlider
-                      label="Opacity"
-                      value={borderAlpha}
-                      min={0}
-                      max={1}
-                      step={0.01}
-                      displayValue={`${Math.round(borderAlpha * 100)}%`}
-                      onChange={(value) => updateRgbaColor(borderHex, value, 'borderColor')}
-                    />
-                  </div>
-                </div>
-              )}
-            </div>
+            <CameraSettingsControls {...store} webcamVideoUrl={store.webcamVideoUrl} />
           </div>
-        </Collapse>
-
-        <Collapse
-          title="Placement"
-          description="Adjust overlay size and position"
-          icon={<TransformPointBottomLeftIcon />}
-          onReset={resetPlacement}
-        >
-          {isOverlayLayout ? (
-            <div className="space-y-6">
-              <ValueSlider
-                label="Size (Normal)"
-                value={webcamStyles.size}
-                min={DEFAULTS.CAMERA.PLACEMENT.SIZE.min}
-                max={DEFAULTS.CAMERA.PLACEMENT.SIZE.max}
-                step={DEFAULTS.CAMERA.PLACEMENT.SIZE.step}
-                suffix="%"
-                onChange={(value) => updateWebcamStyle({ size: value })}
-              />
-              <ValueSlider
-                label="Size (Zoomed)"
-                value={webcamStyles.sizeOnZoom}
-                min={DEFAULTS.CAMERA.PLACEMENT.SIZE_ON_ZOOM.min}
-                max={DEFAULTS.CAMERA.PLACEMENT.SIZE_ON_ZOOM.max}
-                step={DEFAULTS.CAMERA.PLACEMENT.SIZE_ON_ZOOM.step}
-                suffix="%"
-                onChange={(value) => updateWebcamStyle({ sizeOnZoom: value })}
-              />
-              <div className="flex items-center justify-between text-sm font-medium text-sidebar-foreground">
-                <span className="flex items-center gap-2.5">
-                  <ZoomIn className="h-4 w-4 text-primary" />
-                  Scale on Zoom
-                </span>
-                <Switch
-                  checked={webcamStyles.scaleOnZoom}
-                  onCheckedChange={(value) => updateWebcamStyle({ scaleOnZoom: value })}
-                />
-              </div>
-              <div className="flex items-center justify-between text-sm font-medium text-sidebar-foreground">
-                <span className="flex items-center gap-2.5">
-                  <ArrowsUpRight className="h-4 w-4 text-primary" />
-                  Smart Position
-                </span>
-                <Switch
-                  checked={webcamStyles.smartPosition}
-                  onCheckedChange={(value) => updateWebcamStyle({ smartPosition: value })}
-                />
-              </div>
-              <div className="space-y-3">
-                <label className="text-sm font-medium text-sidebar-foreground">Position</label>
-                <div className="relative aspect-video w-full rounded-lg border border-border bg-muted/50 p-2">
-                  {positions.map(({ pos, classes }) => (
-                    <button
-                      key={pos}
-                      onClick={() => setWebcamPosition({ pos })}
-                      className={cn(
-                        'absolute flex h-8 w-8 items-center justify-center rounded-lg transition-all hover:bg-accent',
-                        classes,
-                      )}
-                      aria-label={pos}
-                    >
-                      <div
-                        className={cn(
-                          'h-4 w-4 rounded-md border-2',
-                          webcamPosition.pos === pos
-                            ? 'border-primary bg-primary'
-                            : 'border-muted-foreground/50 bg-transparent',
-                        )}
-                      />
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </div>
-          ) : (
-            <div className="rounded-lg border border-border/70 bg-muted/30 p-3 text-xs text-muted-foreground">
-              Side-by-side uses the selected split and side, so overlay size and smart position stay disabled here.
-            </div>
-          )}
-        </Collapse>
-
-        <Collapse
-          title="Crop"
-          description="Trim the webcam source with preview handles"
-          icon={<Marquee2 />}
-          onReset={resetCrop}
-        >
-          <div className="space-y-6">
-            <WebcamCropEditor
-              sourceUrl={webcamVideoUrl}
-              currentTime={webcamSourceTime}
-              crop={webcamStyles.crop}
-              onUpdateCrop={updateCrop}
-            />
-            <div className="grid grid-cols-2 gap-4">
-              <ValueSlider
-                label="Top"
-                value={webcamStyles.crop.top}
-                min={DEFAULTS.CAMERA.CROP.TOP.min}
-                max={DEFAULTS.CAMERA.CROP.TOP.max}
-                step={DEFAULTS.CAMERA.CROP.TOP.step}
-                displayValue={`${Math.round(webcamStyles.crop.top * 100)}%`}
-                onChange={(value) => updateCrop({ top: value })}
-              />
-              <ValueSlider
-                label="Right"
-                value={webcamStyles.crop.right}
-                min={DEFAULTS.CAMERA.CROP.RIGHT.min}
-                max={DEFAULTS.CAMERA.CROP.RIGHT.max}
-                step={DEFAULTS.CAMERA.CROP.RIGHT.step}
-                displayValue={`${Math.round(webcamStyles.crop.right * 100)}%`}
-                onChange={(value) => updateCrop({ right: value })}
-              />
-              <ValueSlider
-                label="Bottom"
-                value={webcamStyles.crop.bottom}
-                min={DEFAULTS.CAMERA.CROP.BOTTOM.min}
-                max={DEFAULTS.CAMERA.CROP.BOTTOM.max}
-                step={DEFAULTS.CAMERA.CROP.BOTTOM.step}
-                displayValue={`${Math.round(webcamStyles.crop.bottom * 100)}%`}
-                onChange={(value) => updateCrop({ bottom: value })}
-              />
-              <ValueSlider
-                label="Left"
-                value={webcamStyles.crop.left}
-                min={DEFAULTS.CAMERA.CROP.LEFT.min}
-                max={DEFAULTS.CAMERA.CROP.LEFT.max}
-                step={DEFAULTS.CAMERA.CROP.LEFT.step}
-                displayValue={`${Math.round(webcamStyles.crop.left * 100)}%`}
-                onChange={(value) => updateCrop({ left: value })}
-              />
-            </div>
-          </div>
-        </Collapse>
-
-        <Collapse title="Effects" description="Add depth to the webcam surface" icon={<Wand />} onReset={resetEffects}>
-          <div className="space-y-4">
-            <ValueSlider
-              label="Blur"
-              value={webcamStyles.shadowBlur}
-              min={DEFAULTS.CAMERA.EFFECTS.BLUR.min}
-              max={DEFAULTS.CAMERA.EFFECTS.BLUR.max}
-              step={DEFAULTS.CAMERA.EFFECTS.BLUR.step}
-              suffix="px"
-              onChange={(value) => updateWebcamStyle({ shadowBlur: value })}
-            />
-            <div className="grid grid-cols-2 gap-4">
-              <ValueSlider
-                label="Offset X"
-                value={webcamStyles.shadowOffsetX}
-                min={DEFAULTS.CAMERA.EFFECTS.OFFSET_X.min}
-                max={DEFAULTS.CAMERA.EFFECTS.OFFSET_X.max}
-                step={DEFAULTS.CAMERA.EFFECTS.OFFSET_X.step}
-                suffix="px"
-                onChange={(value) => updateWebcamStyle({ shadowOffsetX: value })}
-              />
-              <ValueSlider
-                label="Offset Y"
-                value={webcamStyles.shadowOffsetY}
-                min={DEFAULTS.CAMERA.EFFECTS.OFFSET_Y.min}
-                max={DEFAULTS.CAMERA.EFFECTS.OFFSET_Y.max}
-                step={DEFAULTS.CAMERA.EFFECTS.OFFSET_Y.step}
-                suffix="px"
-                onChange={(value) => updateWebcamStyle({ shadowOffsetY: value })}
-              />
-            </div>
-            <div className="grid grid-cols-2 gap-4">
-              <ColorPicker
-                label="Color"
-                value={shadowHex}
-                onChange={(value) => updateRgbaColor(value, shadowAlpha, 'shadowColor')}
-              />
-              <ValueSlider
-                label="Opacity"
-                value={shadowAlpha}
-                min={0}
-                max={1}
-                step={0.01}
-                displayValue={`${Math.round(shadowAlpha * 100)}%`}
-                onChange={(value) => updateRgbaColor(shadowHex, value, 'shadowColor')}
-              />
-            </div>
-          </div>
-        </Collapse>
-      </div>
+        </div>
+      )}
     </div>
   )
 }

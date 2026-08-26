@@ -13,6 +13,8 @@ export type RecordingProfile = {
   screenFps: RecordingScreenFps
   webcamResolution: RecordingResolution
   webcamFps: RecordingWebcamFps
+  /** Positive values advance the recorded webcam relative to the project timeline. */
+  webcamSyncOffsetMs: number
   audioCodec: RecordingAudioCodec
   audioBitrateKbps: RecordingAudioBitrateKbps
   audioSampleRate: RecordingAudioSampleRate
@@ -49,6 +51,9 @@ export const AUDIO_CODEC_LABELS: Record<RecordingAudioCodec, string> = {
   mp3: 'MP3',
 }
 
+export const clampWebcamSyncOffsetMs = (value: unknown): number =>
+  typeof value === 'number' && Number.isFinite(value) ? Math.round(Math.max(-10000, Math.min(value, 10000))) : 0
+
 const isRecordingAudioCodec = (value: unknown): value is RecordingAudioCodec => value === 'aac' || value === 'mp3'
 
 const isRecordingAudioBitrateKbps = (value: unknown): value is RecordingAudioBitrateKbps =>
@@ -84,6 +89,7 @@ export const createNativeRecordingProfile = (
     screenFps: recommendedFps,
     webcamResolution: 'native',
     webcamFps: 30,
+    webcamSyncOffsetMs: 0,
     audioCodec: normalizeRecordingAudioCodec((audioOverrides as Partial<RecordingProfile>).audioCodec, 'aac'),
     audioBitrateKbps: normalizeRecordingAudioBitrateKbps(
       (audioOverrides as Partial<RecordingProfile>).audioBitrateKbps,
@@ -144,6 +150,7 @@ export const normalizeRecordingProfile = (
   const webcamFps = WEBCAM_FPS_OPTIONS.includes(source.webcamFps as RecordingWebcamFps)
     ? (source.webcamFps as RecordingWebcamFps)
     : fallback.webcamFps
+  const webcamSyncOffsetMs = clampWebcamSyncOffsetMs(source.webcamSyncOffsetMs)
   const audioCodec = normalizeRecordingAudioCodec(source.audioCodec, fallback.audioCodec)
   const audioBitrateKbps = normalizeRecordingAudioBitrateKbps(source.audioBitrateKbps, fallback.audioBitrateKbps)
   const audioSampleRate = normalizeRecordingAudioSampleRate(source.audioSampleRate, fallback.audioSampleRate)
@@ -155,6 +162,7 @@ export const normalizeRecordingProfile = (
     screenFps,
     webcamResolution,
     webcamFps,
+    webcamSyncOffsetMs,
     audioCodec,
     audioBitrateKbps,
     audioSampleRate,
@@ -182,6 +190,7 @@ export const normalizeRecordingProfiles = (value: unknown, nativeRecommendedFps:
         screenFps: 30,
         webcamResolution: 'native',
         webcamFps: 'synced',
+        webcamSyncOffsetMs: 0,
         audioCodec: 'aac',
         audioBitrateKbps: 192,
         audioSampleRate: 48000,

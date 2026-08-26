@@ -8,6 +8,7 @@ import {
   Search,
   Refresh,
   AdjustmentsHorizontal,
+  Clock,
   Copy,
 } from '@icons'
 import { useEditorStore } from '../../store/editorStore'
@@ -27,6 +28,7 @@ export function PreviewControls() {
     addSpeedRegion,
     addBlurRegion,
     addSwapRegion,
+    addTemporalPropertiesRegion,
     addChangeSoundRegion,
     currentTime,
     timelineLanes,
@@ -42,6 +44,7 @@ export function PreviewControls() {
     mediaAudioRegions,
     changeSoundRegions,
     aspectRatio,
+    assetTimelineEditing,
     setAspectRatio,
   } = useEditorStore()
   const fallbackLaneId = sortTimelineLanes(timelineLanes)[0]?.id ?? 'lane-1'
@@ -105,6 +108,14 @@ export function PreviewControls() {
           <ToolbarButton tooltip="Add Camera Swap" onClick={() => addSwapRegion()} disabled={!!selectedRegionId}>
             <Refresh className="w-4 h-4" />
             <span>Swap</span>
+          </ToolbarButton>
+          <ToolbarButton
+            tooltip="Add Temporal Properties"
+            onClick={() => addTemporalPropertiesRegion()}
+            disabled={!!selectedRegionId || !!assetTimelineEditing}
+          >
+            <Clock className="w-4 h-4" />
+            <span>Temporal</span>
           </ToolbarButton>
           <ToolbarButton
             tooltip="Add Change Sound Region"

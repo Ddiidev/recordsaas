@@ -168,7 +168,7 @@ export const createPresetSlice: Slice<PresetState, PresetActions> = (set, get) =
           wasModified = true
         }
         if (p.webcamStyles && p.webcamStyles.borderRadius === undefined) {
-          p.webcamStyles.borderRadius = 50
+          p.webcamStyles.borderRadius = DEFAULTS.CAMERA.STYLE.RADIUS.defaultValue
           wasModified = true
         }
         if (p.webcamStyles && p.webcamStyles.isFlipped === undefined) {

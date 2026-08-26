@@ -8,6 +8,24 @@ type RecordingResult = {
   filePath: string | undefined
 }
 
+type RecordingDraftListItem = {
+  folderPath: string
+  metadataPath: string
+  screenVideoPath: string
+  webcamVideoPath?: string
+  audioPath?: string
+  systemAudioPath?: string
+  recordedAt: string
+  sizeBytes: number
+}
+
+type ListRecordingDraftsResult = {
+  success: boolean
+  rootPath?: string
+  drafts?: RecordingDraftListItem[]
+  error?: string
+}
+
 type ProjectPayload = {
   videoPath: string
   metadataPath: string
@@ -241,6 +259,10 @@ export const electronAPI = {
   importProject: (): Promise<RecordingResult> => ipcRenderer.invoke('recording:import-project'),
   importProjectFile: (projectFilePath: string): Promise<RecordingResult> =>
     ipcRenderer.invoke('recording:import-project-file', projectFilePath),
+  listRecordingDrafts: (): Promise<ListRecordingDraftsResult> =>
+    ipcRenderer.invoke('recording:list-recording-drafts'),
+  openRecordingDraft: (draftFolderPath: string): Promise<RecordingResult> =>
+    ipcRenderer.invoke('recording:open-recording-draft', draftFolderPath),
   importMediaAudioAsset: (): Promise<MediaImportResult> => ipcRenderer.invoke('media:import-audio'),
   importMediaVideoAsset: (): Promise<MediaImportResult> => ipcRenderer.invoke('media:import-video'),
   prepareTakeVideo: (assetPath: string, requestId: string): Promise<MediaImportResult> =>

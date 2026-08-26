@@ -1,13 +1,12 @@
-import { app } from 'electron'
 import fs from 'node:fs'
 import path from 'node:path'
+import { getLogsDirectory } from './logging'
 
 let exportExperimentLogPath: string | null = null
 
 export const prepareExportExperimentLog = (): string | null => {
   try {
-    const directory = path.join(app.getPath('userData'), 'logs', 'export-experiment')
-    fs.rmSync(directory, { recursive: true, force: true })
+    const directory = path.join(getLogsDirectory(), 'export-experiment')
     fs.mkdirSync(directory, { recursive: true })
 
     exportExperimentLogPath = path.join(directory, 'export-performance.jsonl')

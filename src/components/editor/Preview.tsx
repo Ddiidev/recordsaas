@@ -25,7 +25,7 @@ import { toMediaUrl } from '../../lib/media-url'
 import { getTopActiveRegionAtTime, getTopRegionByPredicate } from '../../lib/timeline-lanes'
 import { BlurOverlayEditor } from './preview/BlurOverlayEditor'
 import { FloatingMonitorOverlayEditor } from './preview/FloatingMonitorOverlayEditor'
-import type { ChangeSoundSourceKey, FloatingMonitor, FloatingMonitorRegion } from '../../types'
+import type { Background, ChangeSoundSourceKey, FloatingMonitor, FloatingMonitorRegion } from '../../types'
 import {
   getTakeScopedZoomRegions,
   mapCompositionTimeToTake,
@@ -255,6 +255,7 @@ export const Preview = memo(
       systemAudioMuted,
       recordingSyncOffsetMs,
       systemAudioSyncOffsetMs,
+      webcamSyncOffsetMs,
       captureSourceOffsetsMs,
       mediaAudioClip,
       mediaAudioRegions,
@@ -268,6 +269,7 @@ export const Preview = memo(
       speedRegions,
       blurRegions,
       swapRegions,
+      temporalPropertiesRegions,
       timelineLanes,
       selectedRegionId,
       webcamVideoUrl,
@@ -303,6 +305,7 @@ export const Preview = memo(
         systemAudioMuted: state.systemAudioMuted,
         recordingSyncOffsetMs: state.recordingSyncOffsetMs,
         systemAudioSyncOffsetMs: state.systemAudioSyncOffsetMs,
+        webcamSyncOffsetMs: state.webcamSyncOffsetMs,
         captureSourceOffsetsMs: state.captureSourceOffsetsMs,
         mediaAudioClip: state.mediaAudioClip,
         mediaAudioRegions: state.mediaAudioRegions,
@@ -316,6 +319,7 @@ export const Preview = memo(
         speedRegions: state.speedRegions,
         blurRegions: state.blurRegions,
         swapRegions: state.swapRegions,
+        temporalPropertiesRegions: state.temporalPropertiesRegions,
         timelineLanes: state.timelineLanes,
         selectedRegionId: state.selectedRegionId,
         webcamVideoUrl: state.webcamVideoUrl,
@@ -367,15 +371,33 @@ export const Preview = memo(
       [captureSourceOffsetSeconds],
     )
     const toWebcamSourceTime = useCallback(
-      (timelineTime: number) => Math.max(0, timelineTime + captureSourceOffsetSeconds('webcam')),
-      [captureSourceOffsetSeconds],
+      (timelineTime: number) =>
+        Math.max(0, timelineTime + captureSourceOffsetSeconds('webcam') + webcamSyncOffsetMs / 1000),
+      [captureSourceOffsetSeconds, webcamSyncOffsetMs],
     )
     const toTimelineTime = useCallback(
       (screenSourceTime: number) => Math.max(0, screenSourceTime - captureSourceOffsetSeconds('screen')),
       [captureSourceOffsetSeconds],
     )
 
-    const [bgImage, setBgImage] = useState<HTMLImageElement | null>(null)
+    const backgroundImageUrls = useMemo(() => {
+      const backgrounds: Background[] = [
+        frameStyles.background,
+        ...Object.values(temporalPropertiesRegions).flatMap((region) =>
+          region.target === 'main-screen' && region.mainScreen.background ? [region.mainScreen.background] : [],
+        ),
+      ]
+      return [
+        ...new Set(
+          backgrounds.flatMap((background) =>
+            (background.type === 'image' || background.type === 'wallpaper') && background.imageUrl
+              ? [background.imageUrl]
+              : [],
+          ),
+        ),
+      ]
+    }, [frameStyles.background, temporalPropertiesRegions])
+    const [bgImages, setBgImages] = useState<Map<string, HTMLImageElement>>(() => new Map())
     const canvasRef = useRef<HTMLCanvasElement>(null)
     const previewStageRef = useRef<HTMLDivElement>(null)
     const webcamVideoRef = useRef<HTMLVideoElement>(null)
@@ -845,20 +867,30 @@ export const Preview = memo(
     }, [previewRaster.cssWidth, previewRaster.cssHeight])
 
     useEffect(() => {
-      const background = frameStyles.background
-      if ((background.type === 'image' || background.type === 'wallpaper') && background.imageUrl) {
-        const img = new Image()
-        img.onload = () => {
-          setBgImage(img)
+      let cancelled = false
+
+      const loadImages = async () => {
+        const loadedEntries = await Promise.all(
+          backgroundImageUrls.map(
+            (imageUrl) =>
+              new Promise<[string, HTMLImageElement] | null>((resolve) => {
+                const image = new Image()
+                image.onload = () => resolve([imageUrl, image])
+                image.onerror = () => resolve(null)
+                image.src = imageUrl.startsWith('blob:') ? imageUrl : toMediaUrl(imageUrl) || ''
+              }),
+          ),
+        )
+        if (!cancelled) {
+          setBgImages(new Map(loadedEntries.filter((entry): entry is [string, HTMLImageElement] => entry !== null)))
         }
-        const finalUrl = background.imageUrl.startsWith('blob:')
-          ? background.imageUrl
-          : toMediaUrl(background.imageUrl) || ''
-        img.src = finalUrl
-      } else {
-        setBgImage(null)
       }
-    }, [frameStyles.background])
+
+      void loadImages()
+      return () => {
+        cancelled = true
+      }
+    }, [backgroundImageUrls])
 
     const syncCurrentTimeToStore = useCallback(
       (time: number, force: boolean = false) => {
@@ -945,7 +977,7 @@ export const Preview = memo(
           state.currentTime,
           canvas.width,
           canvas.height,
-          bgImage,
+          bgImages,
           undefined,
           undefined,
           floatingMonitorSources,
@@ -990,6 +1022,7 @@ export const Preview = memo(
                 ...takeEffects,
                 isWebcamVisible: false,
                 swapRegions: {},
+                temporalPropertiesRegions: {},
                 cursorStyles: {
                   ...state.cursorStyles,
                   showCursor: false,
@@ -1005,7 +1038,7 @@ export const Preview = memo(
             state.currentTime,
             target.width,
             target.height,
-            bgImage,
+            bgImages,
             undefined,
             undefined,
             floatingMonitorSources,
@@ -1093,7 +1126,7 @@ export const Preview = memo(
         toTimelineTime(video.currentTime),
         canvas.width,
         canvas.height,
-        bgImage,
+        bgImages,
         undefined,
         undefined,
         floatingMonitorSources,
@@ -1105,7 +1138,7 @@ export const Preview = memo(
       if (state.isPlaying) {
         scheduleNextRender()
       }
-    }, [videoRef, bgImage, isTimelineScrubbing, isEditingImageAsset, toTimelineTime, toWebcamSourceTime])
+    }, [videoRef, bgImages, isTimelineScrubbing, isEditingImageAsset, toTimelineTime, toWebcamSourceTime])
 
     useEffect(() => {
       if (!takeModeEnabled || isEditingImageAsset) return
@@ -1195,6 +1228,7 @@ export const Preview = memo(
       speedRegions,
       blurRegions,
       swapRegions,
+      temporalPropertiesRegions,
       timelineLanes,
       isWebcamVisible,
       webcamLayout,
@@ -1988,7 +2022,10 @@ export const Preview = memo(
                 <div className="ml-2 mr-4 flex min-w-[130px] items-baseline gap-1.5 whitespace-nowrap text-xs font-mono tabular-nums text-muted-foreground cursor-help">
                   <span className="text-foreground font-semibold">{formatTime(previewTime, true)}</span>
                   <span className="text-muted-foreground/50">/</span>
-                  <span title={hasTakeSourceDuration ? 'Tempo original' : 'Tempo total'} className="text-muted-foreground">
+                  <span
+                    title={hasTakeSourceDuration ? 'Tempo original' : 'Tempo total'}
+                    className="text-muted-foreground"
+                  >
                     {formatTime(hasTakeSourceDuration ? sourceDuration : duration, true)}
                   </span>
                   {(hasTakeSourceDuration || realDuration < duration) && (

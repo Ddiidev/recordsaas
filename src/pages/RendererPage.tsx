@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { useEffect, useRef } from 'react'
 import { useEditorStore } from '../store/editorStore'
-import { EditorState, EditorActions, CursorTheme, CursorFrame, CursorImageBitmap } from '../types'
+import { Background, EditorState, EditorActions, CursorTheme, CursorFrame, CursorImageBitmap } from '../types'
 import { ExportSettings } from '../components/editor/ExportModal'
 import { RESOLUTIONS } from '../lib/constants'
 import { drawScene } from '../lib/renderer'
@@ -753,6 +753,22 @@ const loadBackgroundImage = async (
   }
 }
 
+const loadBackgroundImages = async (backgrounds: Background[]): Promise<Map<string, ExportBackgroundImage>> => {
+  const uniqueBackgrounds = new Map<string, Background>()
+  backgrounds.forEach((background) => {
+    if ((background.type === 'image' || background.type === 'wallpaper') && background.imageUrl) {
+      uniqueBackgrounds.set(background.imageUrl, background)
+    }
+  })
+
+  const entries = await Promise.all(
+    [...uniqueBackgrounds.entries()].map(
+      async ([imageUrl, background]) => [imageUrl, await loadBackgroundImage(background)] as const,
+    ),
+  )
+  return new Map(entries.filter((entry): entry is readonly [string, ExportBackgroundImage] => entry[1] !== null))
+}
+
 const loadMediaImage = async (path: string): Promise<ImageBitmap | null> => {
   const url = toMediaUrl(path)
   if (!url || !('createImageBitmap' in window)) return null
@@ -794,7 +810,7 @@ export function RendererPage() {
           canvasCreated: 0,
         }
         const floatingMonitorImages = new Map<string, ImageBitmap>()
-        let bgImage: ExportBackgroundImage | null = null
+        let bgImages = new Map<string, ExportBackgroundImage>()
 
         try {
           log.info(`${renderLogPrefix} Received "render:start" event.`, { exportSettings })
@@ -854,7 +870,14 @@ export function RendererPage() {
             return typeof value === 'number' && Number.isFinite(value) ? Math.max(0, value) / 1000 : 0
           }
           const toRecordingSourceTime = (time: number, source: 'screen' | 'webcam') =>
-            Math.max(0, time + sourceOffsetSeconds(source))
+            Math.max(
+              0,
+              time +
+                sourceOffsetSeconds(source) +
+                (source === 'webcam' && Number.isFinite(projectState.webcamSyncOffsetMs)
+                  ? projectState.webcamSyncOffsetMs / 1000
+                  : 0),
+            )
           const isTakeMode = projectState.takeModeEnabled === true && projectState.takes.length > 0
           const takePositionsById = new Map(
             (isTakeMode ? positionTakes(projectState.takes, projectState.takeTransitions) : []).map((item) => [
@@ -862,7 +885,12 @@ export function RendererPage() {
               item,
             ]),
           )
-          bgImage = await loadBackgroundImage(projectState.frameStyles.background)
+          bgImages = await loadBackgroundImages([
+            projectState.frameStyles.background,
+            ...Object.values(projectState.temporalPropertiesRegions).flatMap((region) =>
+              region.target === 'main-screen' && region.mainScreen.background ? [region.mainScreen.background] : [],
+            ),
+          ])
 
           // --- 2.5 SETUP VIDEO DECODER (Optimization) ---
           frameProvider = null
@@ -1399,6 +1427,7 @@ export function RendererPage() {
                       cursorRegions: {},
                       webcamRegions: {},
                       swapRegions: {},
+                      temporalPropertiesRegions: {},
                       cursorStyles: {
                         ...projectStateWithCursorBitmaps.cursorStyles,
                         showCursor: false,
@@ -1416,7 +1445,7 @@ export function RendererPage() {
                     sourceTimestamp,
                     outputWidth,
                     outputHeight,
-                    bgImage,
+                    bgImages,
                     takeWebcamFrame
                       ? {
                           width: takeWebcamFrame.displayWidth || takeWebcamFrame.codedWidth,
@@ -1474,7 +1503,7 @@ export function RendererPage() {
                 sourceTimestamp,
                 outputWidth,
                 outputHeight,
-                bgImage,
+                bgImages,
                 webcamFrameDimensions,
                 exportSettings.quality,
                 floatingMonitorFrames,
@@ -1565,7 +1594,7 @@ export function RendererPage() {
           // --- 6. FINISH ---
           log.info('[RendererPage] Render loop finished. Sending "finishRender" signal.')
           window.electronAPI.finishRender()
-          bgImage?.close()
+          bgImages.forEach((image) => image.close())
           if (frameProvider) frameProvider.close()
           if (webcamFrameProvider) webcamFrameProvider.close()
           for (const provider of await Promise.all(takeFrameProviders.values())) provider.close()
@@ -1573,7 +1602,7 @@ export function RendererPage() {
           floatingMonitorImages.forEach((image) => image.close())
         } catch (error) {
           log.error('[RendererPage] CRITICAL ERROR during render process:', error)
-          bgImage?.close()
+          bgImages.forEach((image) => image.close())
           if (frameProvider) frameProvider.close()
           if (webcamFrameProvider) webcamFrameProvider.close()
           for (const provider of await Promise.allSettled(takeFrameProviders.values())) {

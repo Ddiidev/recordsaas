@@ -14,12 +14,17 @@ import { CursorTheme } from '../../types'
 
 export function getDisplays() {
   const primaryDisplay = screen.getPrimaryDisplay()
-  return screen.getAllDisplays().map((display, index) => ({
-    id: display.id,
-    name: `Display ${index + 1} (${display.bounds.width}x${display.bounds.height})`,
-    bounds: display.bounds,
-    isPrimary: display.id === primaryDisplay.id,
-  }))
+  return screen.getAllDisplays().map((display, index) => {
+    const physicalBounds = process.platform === 'win32' ? screen.dipToScreenRect(null, display.bounds) : display.bounds
+    const displayFrequency = Number(display.displayFrequency.toFixed(2))
+
+    return {
+      id: display.id,
+      name: `Display ${index + 1} (${physicalBounds.width}x${physicalBounds.height}, ${displayFrequency} Hz)`,
+      bounds: display.bounds,
+      isPrimary: display.id === primaryDisplay.id,
+    }
+  })
 }
 
 export function handleGetCursorScale() {
@@ -153,4 +158,3 @@ export function handleMapCursorNameToIDC(_event: IpcMainInvokeEvent, name: strin
 export async function getWindowsAudioDevices() {
   return listWindowsAudioDevices()
 }
-

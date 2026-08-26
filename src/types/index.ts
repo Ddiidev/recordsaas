@@ -201,6 +201,63 @@ export interface CameraSwapRegion {
   transitionDuration?: number
 }
 
+export type TemporalPropertiesTarget = 'webcam' | 'main-screen'
+
+export type TemporalWebcamStyles = Pick<
+  WebcamStyles,
+  | 'shape'
+  | 'borderRadius'
+  | 'size'
+  | 'sizeOnZoom'
+  | 'shadowBlur'
+  | 'shadowOffsetX'
+  | 'shadowOffsetY'
+  | 'shadowColor'
+  | 'isFlipped'
+  | 'scaleOnZoom'
+  | 'smartPosition'
+  | 'border'
+  | 'borderWidth'
+  | 'borderColor'
+  | 'crop'
+>
+
+export interface TemporalWebcamProperties {
+  isVisible: boolean
+  layout: WebcamLayout
+  position: WebcamPosition
+  styles: TemporalWebcamStyles
+}
+
+export type TemporalMainScreenProperties = Pick<
+  FrameStyles,
+  | 'padding'
+  | 'borderRadius'
+  | 'shadowBlur'
+  | 'shadowOffsetX'
+  | 'shadowOffsetY'
+  | 'shadowColor'
+  | 'borderWidth'
+  | 'borderColor'
+> & {
+  /** Optional only to preserve temporal regions saved before background support. */
+  background?: Background
+}
+
+export interface TemporalPropertiesRegion {
+  id: string
+  type: 'temporal-properties'
+  laneId: string
+  startTime: number
+  duration: number
+  target: TemporalPropertiesTarget
+  webcam: TemporalWebcamProperties
+  mainScreen: TemporalMainScreenProperties
+  transition: CameraSwapTransition
+  transitionDuration?: number
+  zIndex: number
+}
+
 export interface FloatingMonitorRegion {
   id: string
   type: 'floating-monitor'
@@ -232,6 +289,7 @@ export type TimelineRegion =
   | SpeedRegion
   | BlurRegion
   | CameraSwapRegion
+  | TemporalPropertiesRegion
   | MediaAudioRegion
   | ChangeSoundRegion
   | FloatingMonitorRegion
@@ -393,6 +451,7 @@ export interface AssetTimelineState {
   speedRegions: Record<string, SpeedRegion>
   blurRegions: Record<string, BlurRegion>
   swapRegions: Record<string, CameraSwapRegion>
+  temporalPropertiesRegions: Record<string, TemporalPropertiesRegion>
   floatingMonitorRegions: Record<string, FloatingMonitorRegion>
   mediaAudioClip: MediaAudioClip | null
   mediaAudioRegions: Record<string, MediaAudioRegion>
@@ -417,6 +476,7 @@ export interface AssetTimelineEditing {
     systemAudioMuted: boolean
     recordingSyncOffsetMs: number
     systemAudioSyncOffsetMs: number
+    webcamSyncOffsetMs: number
     captureSourceOffsetsMs: CaptureSourceOffsetsMs
     audioWaveformVisibility: AudioWaveformVisibility
     volume: number
@@ -440,6 +500,7 @@ export interface AssetTimelineEditing {
     speedRegions: Record<string, SpeedRegion>
     blurRegions: Record<string, BlurRegion>
     swapRegions: Record<string, CameraSwapRegion>
+    temporalPropertiesRegions: Record<string, TemporalPropertiesRegion>
     floatingMonitorRegions: Record<string, FloatingMonitorRegion>
     cursorStyles: CursorStyles
     isWebcamVisible: boolean
@@ -482,6 +543,8 @@ export interface ProjectState {
   systemAudioMuted: boolean
   recordingSyncOffsetMs: number
   systemAudioSyncOffsetMs: number
+  /** Positive values advance the recorded webcam relative to the project timeline. */
+  webcamSyncOffsetMs: number
   captureSourceOffsetsMs: CaptureSourceOffsetsMs
   audioWaveformVisibility: AudioWaveformVisibility
   mediaAudioClip: MediaAudioClip | null
@@ -525,6 +588,7 @@ export interface ProjectActions {
   updateSystemAudioSettings: (settings: { volume?: number; isMuted?: boolean }) => void
   setRecordingSyncOffsetMs: (offsetMs: number) => void
   setSystemAudioSyncOffsetMs: (offsetMs: number) => void
+  setWebcamSyncOffsetMs: (offsetMs: number) => void
   setAudioWaveformVisible: (source: keyof AudioWaveformVisibility, visible: boolean) => void
   setMediaAudioClip: (clip: { path: string; name: string; startTime?: number; duration?: number }) => void
   setMediaAudioStartTime: (startTime: number) => void
@@ -590,6 +654,7 @@ export interface TimelineState {
   speedRegions: Record<string, SpeedRegion>
   blurRegions: Record<string, BlurRegion>
   swapRegions: Record<string, CameraSwapRegion>
+  temporalPropertiesRegions: Record<string, TemporalPropertiesRegion>
   mediaAudioRegions: Record<string, MediaAudioRegion>
   changeSoundRegions: Record<string, ChangeSoundRegion>
   floatingMonitorRegions: Record<string, FloatingMonitorRegion>
@@ -610,6 +675,7 @@ export interface TimelineActions {
   addSpeedRegion: () => void
   addBlurRegion: () => void
   addSwapRegion: () => void
+  addTemporalPropertiesRegion: () => void
   addMediaAudioRegion: (params?: {
     startTime?: number
     laneId?: string
@@ -710,6 +776,7 @@ export type RenderableState = Pick<
   | 'speedRegions'
   | 'blurRegions'
   | 'swapRegions'
+  | 'temporalPropertiesRegions'
   | 'floatingMonitorRegions'
   | 'timelineLanes'
   | 'floatingMonitors'

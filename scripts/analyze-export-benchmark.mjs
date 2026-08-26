@@ -3,7 +3,7 @@ import path from 'node:path'
 import process from 'node:process'
 
 const rootDir = process.cwd()
-const defaultLogPath = path.join(rootDir, 'recordsaas-main.log')
+const defaultLogPath = path.join(rootDir, 'logs', 'recordsaas-main.log')
 const logPath = process.argv[2] ? path.resolve(process.argv[2]) : defaultLogPath
 
 const readLog = () => {

@@ -54,6 +54,7 @@ const createCanonicalProjectSaveState = (storeState: any) => {
     speedRegions: storeState.speedRegions,
     blurRegions: storeState.blurRegions,
     swapRegions: storeState.swapRegions,
+    temporalPropertiesRegions: storeState.temporalPropertiesRegions,
     floatingMonitorRegions: storeState.floatingMonitorRegions,
     mediaAudioClip: storeState.mediaAudioClip,
     mediaAudioRegions: storeState.mediaAudioRegions,

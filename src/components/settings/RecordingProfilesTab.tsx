@@ -19,6 +19,7 @@ import {
   SELECTED_RECORDING_PROFILE_SETTING_KEY,
   WEBCAM_FPS_OPTIONS,
   createNativeRecordingProfile,
+  clampWebcamSyncOffsetMs,
   isRecordingCapabilityAnalysis,
   normalizeRecordingProfiles,
   type RecordingCapabilityAnalysis,
@@ -34,6 +35,7 @@ const createCustomProfile = (): RecordingProfile => ({
   screenFps: 60,
   webcamResolution: 'native',
   webcamFps: 'synced',
+  webcamSyncOffsetMs: 0,
   audioCodec: 'aac',
   audioBitrateKbps: 192,
   audioSampleRate: 48000,
@@ -410,6 +412,46 @@ export function RecordingProfilesTab({
                       ))}
                     </SelectContent>
                   </Select>
+                </Field>
+
+                <Field
+                  label={
+                    <span className="inline-flex items-center gap-1">
+                      Webcam sync
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <span className="inline-flex h-5 w-5 items-center justify-center text-muted-foreground">
+                            <InfoCircle className="h-4 w-4" />
+                          </span>
+                        </TooltipTrigger>
+                        <TooltipContent className="max-w-xs">
+                          Adjust the webcam timing in the recording. Positive values advance it; negative values delay it.
+                        </TooltipContent>
+                      </Tooltip>
+                    </span>
+                  }
+                >
+                  <div className="relative">
+                    <Input
+                      key={selectedProfile.id}
+                      type="number"
+                      min={-10000}
+                      max={10000}
+                      step={10}
+                      defaultValue={selectedProfile.webcamSyncOffsetMs}
+                      onBlur={(event) =>
+                        updateSelectedProfile({ webcamSyncOffsetMs: clampWebcamSyncOffsetMs(Number(event.target.value)) })
+                      }
+                      onKeyDown={(event) => {
+                        if (event.key === 'Enter') event.currentTarget.blur()
+                      }}
+                      disabled={!isEditing || isNativeProfile}
+                      className="h-10 bg-background/50 pr-12 tabular-nums"
+                    />
+                    <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-xs text-muted-foreground">
+                      ms
+                    </span>
+                  </div>
                 </Field>
 
                 <div className="my-2 border-t border-border/70 pt-4">

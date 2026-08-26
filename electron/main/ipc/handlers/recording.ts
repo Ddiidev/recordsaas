@@ -6,6 +6,8 @@ import {
   stopRecording,
   importProjectFromFile,
   importProjectFromPath,
+  listRecordingDrafts,
+  openRecordingDraft,
   selectRecordingArea,
   analyzeRecordingCapability,
   getComputerAudioSupport,
@@ -40,6 +42,14 @@ export function handleImportProject() {
 
 export function handleImportProjectFile(_event: unknown, projectFilePath: string) {
   return importProjectFromPath(projectFilePath)
+}
+
+export function handleListRecordingDrafts() {
+  return listRecordingDrafts()
+}
+
+export function handleOpenRecordingDraft(_event: unknown, draftFolderPath: string) {
+  return openRecordingDraft(draftFolderPath)
 }
 
 export function handleSelectArea() {

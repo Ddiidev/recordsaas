@@ -9,6 +9,12 @@ import {
 } from './timeline-lanes'
 import { getWebcamAspectRatio, getWebcamRadius } from './webcam'
 import { getSwapSlideStartConfig, resolveSwapRenderPlan, sameSwapParticipant } from './swap'
+import {
+  applyTemporalTransitionToRect,
+  getTemporalPropertiesProgress,
+  resolveTemporalFrameStyles,
+  resolveTemporalWebcamProperties,
+} from './temporal-properties'
 import type {
   CameraSwapRegion,
   EditorState,
@@ -32,6 +38,7 @@ type MediaRectConfig = Rect & {
 }
 
 type BackgroundImageSource = HTMLImageElement | ImageBitmap
+type PreloadedBackgroundImages = BackgroundImageSource | Map<string, BackgroundImageSource> | null
 export type FloatingMonitorRenderSource = {
   source: CanvasImageSource
   width: number
@@ -376,6 +383,21 @@ const createStyledCameraConfig = (rect: Rect, webcamStyles: WebcamStyles, zIndex
   zIndex,
 })
 
+const lerpConfig = (a: MediaRectConfig, b: MediaRectConfig, progress: number): MediaRectConfig => ({
+  x: lerp(a.x, b.x, progress),
+  y: lerp(a.y, b.y, progress),
+  width: lerp(a.width, b.width, progress),
+  height: lerp(a.height, b.height, progress),
+  radius: lerp(a.radius, b.radius, progress),
+  shadowBlur: lerp(a.shadowBlur, b.shadowBlur, progress),
+  shadowOffsetX: lerp(a.shadowOffsetX, b.shadowOffsetX, progress),
+  shadowOffsetY: lerp(a.shadowOffsetY, b.shadowOffsetY, progress),
+  borderWidth: lerp(a.borderWidth, b.borderWidth, progress),
+  shadowColor: progress > 0.5 ? b.shadowColor : a.shadowColor,
+  borderColor: progress > 0.5 ? b.borderColor : a.borderColor,
+  zIndex: progress > 0.5 ? b.zIndex : a.zIndex,
+})
+
 const buildOverlayCameraConfig = ({
   webcamPosition,
   webcamStyles,
@@ -448,7 +470,7 @@ const buildOverlayCameraConfig = ({
 
   return createStyledCameraConfig(
     {
-      x: webcamStyles.isFlipped ? outputWidth - webcamRect.x - scaledWebcamWidth : webcamRect.x,
+      x: webcamRect.x,
       y: webcamRect.y,
       width: scaledWebcamWidth,
       height: scaledWebcamHeight,
@@ -684,6 +706,14 @@ const drawBackground = (
   }
 }
 
+const resolvePreloadedBackgroundImage = (
+  background: EditorState['frameStyles']['background'],
+  preloadedImages: PreloadedBackgroundImages,
+): BackgroundImageSource | null => {
+  if (!preloadedImages || !(preloadedImages instanceof Map)) return preloadedImages
+  return background.imageUrl ? (preloadedImages.get(background.imageUrl) ?? null) : null
+}
+
 /**
  * Main rendering function with enhanced visuals
  */
@@ -695,7 +725,7 @@ export const drawScene = (
   currentTime: number,
   outputWidth: number,
   outputHeight: number,
-  preloadedBgImage: BackgroundImageSource | null,
+  preloadedBgImage: PreloadedBackgroundImages,
   webcamDimensions?: { width: number; height: number },
   exportQuality?: string,
   floatingMonitorSources: Record<string, FloatingMonitorRenderSource> = {},
@@ -707,6 +737,7 @@ export const drawScene = (
 
   const laneContext = createLanePrecedenceContext(state.timelineLanes)
   const swapRegions = getObjectValuesCached(state.swapRegions)
+  const temporalPropertiesRegions = getObjectValuesCached(state.temporalPropertiesRegions)
   const zoomRegions = getObjectValuesCached(state.zoomRegions)
   const blurRegions = getObjectValuesCached(state.blurRegions)
   const floatingMonitorRegions = getObjectValuesCached(state.floatingMonitorRegions)
@@ -717,16 +748,73 @@ export const drawScene = (
           laneContext,
         ).reverse()
       : []
+  const activeMainScreenPropertiesRegion = getTopActiveRegionAtTime(
+    temporalPropertiesRegions.filter(
+      (region) => region.target === 'main-screen' && isRegionActiveAtTime(region, currentTime),
+    ),
+    currentTime,
+    laneContext,
+  )
+  const activeWebcamPropertiesRegion = getTopActiveRegionAtTime(
+    temporalPropertiesRegions.filter(
+      (region) => region.target === 'webcam' && isRegionActiveAtTime(region, currentTime),
+    ),
+    currentTime,
+    laneContext,
+  )
+  const mainScreenPropertiesProgress = activeMainScreenPropertiesRegion
+    ? EASING_MAP.Balanced(getTemporalPropertiesProgress(activeMainScreenPropertiesRegion, currentTime))
+    : 0
+  const webcamPropertiesProgress = activeWebcamPropertiesRegion
+    ? EASING_MAP.Balanced(getTemporalPropertiesProgress(activeWebcamPropertiesRegion, currentTime))
+    : 0
+  const frameStyles = activeMainScreenPropertiesRegion
+    ? resolveTemporalFrameStyles(
+        state.frameStyles,
+        activeMainScreenPropertiesRegion.mainScreen,
+        mainScreenPropertiesProgress,
+      )
+    : state.frameStyles
+  const resolvedWebcam = activeWebcamPropertiesRegion
+    ? resolveTemporalWebcamProperties(
+        state.isWebcamVisible,
+        state.webcamLayout,
+        state.webcamPosition,
+        state.webcamStyles,
+        activeWebcamPropertiesRegion.webcam,
+        webcamPropertiesProgress,
+      )
+    : {
+        isVisible: state.isWebcamVisible,
+        alpha: Number(state.isWebcamVisible),
+        layout: state.webcamLayout,
+        position: state.webcamPosition,
+        styles: state.webcamStyles,
+      }
+  const effectiveState: RenderableState = {
+    ...state,
+    frameStyles,
+    isWebcamVisible: resolvedWebcam.isVisible,
+    webcamLayout: resolvedWebcam.layout,
+    webcamPosition: resolvedWebcam.position,
+    webcamStyles: resolvedWebcam.styles,
+  }
 
   // Enable rendering - 'ultra high' uses bicubic interpolation, otherwise bilinear (faster)
   ctx.imageSmoothingEnabled = true
   ctx.imageSmoothingQuality = exportQuality === 'ultra high' ? 'high' : 'medium'
 
   // --- 1. Draw Background ---
-  drawBackground(ctx, outputWidth, outputHeight, state.frameStyles.background, preloadedBgImage)
+  drawBackground(
+    ctx,
+    outputWidth,
+    outputHeight,
+    frameStyles.background,
+    resolvePreloadedBackgroundImage(frameStyles.background, preloadedBgImage),
+  )
 
   // --- 2. Calculate Frame and Content Dimensions ---
-  const { frameStyles, videoDimensions } = state
+  const { videoDimensions } = state
   const paddingPercent = frameStyles.padding / 100
   const availableWidth = outputWidth * (1 - 2 * paddingPercent)
   const availableHeight = outputHeight * (1 - 2 * paddingPercent)
@@ -903,7 +991,7 @@ export const drawScene = (
   }
 
   // --- 5. Resolve Layouts and Swapping ---
-  const mainRectConfig = createFrameConfig(
+  const baseMainRectConfig = createFrameConfig(
     {
       x: frameX,
       y: frameY,
@@ -913,8 +1001,14 @@ export const drawScene = (
     frameStyles,
     0,
   )
+  const mainRectConfig = activeMainScreenPropertiesRegion
+    ? applyTemporalTransitionToRect(
+        baseMainRectConfig,
+        activeMainScreenPropertiesRegion.transition,
+        mainScreenPropertiesProgress,
+      )
+    : baseMainRectConfig
 
-  const { isWebcamVisible } = state
   const activeZoomRegion = getTopActiveRegionAtTime(zoomRegions, currentTime, laneContext)
   const webcamDims = (() => {
     if (webcamDimensions) return webcamDimensions
@@ -932,10 +1026,24 @@ export const drawScene = (
     return null
   })()
 
-  const webcamIsRenderable = Boolean(isWebcamVisible && webcamVideoElement && webcamDims && webcamDims.width > 0)
-  const resolvedLayout = webcamIsRenderable
+  const webcamSourceIsRenderable = Boolean(webcamVideoElement && webcamDims && webcamDims.width > 0)
+  const webcamNeedsLayout = webcamSourceIsRenderable && (resolvedWebcam.isVisible || !!activeWebcamPropertiesRegion)
+  const temporalTargetWebcamLayout = activeWebcamPropertiesRegion?.webcam.layout || state.webcamLayout
+  const temporalTargetWebcamStyles = activeWebcamPropertiesRegion
+    ? {
+        ...state.webcamStyles,
+        ...activeWebcamPropertiesRegion.webcam.styles,
+        crop: { ...state.webcamStyles.crop, ...activeWebcamPropertiesRegion.webcam.styles.crop },
+      }
+    : state.webcamStyles
+  const hasTemporalLayoutChange =
+    !!activeWebcamPropertiesRegion &&
+    (state.webcamLayout.mode !== temporalTargetWebcamLayout.mode ||
+      state.webcamLayout.side !== temporalTargetWebcamLayout.side ||
+      state.webcamLayout.webcamWidthPercent !== temporalTargetWebcamLayout.webcamWidthPercent)
+  const baseResolvedLayout = webcamNeedsLayout
     ? resolveLayoutConfig({
-        state,
+        state: effectiveState,
         frameConfig: mainRectConfig,
         activeZoomRegion,
         currentTime,
@@ -950,25 +1058,91 @@ export const drawScene = (
         cameraConfig: null,
         cameraFlip: false,
       }
+  let resolvedLayout = baseResolvedLayout
+  if (activeWebcamPropertiesRegion && hasTemporalLayoutChange && webcamNeedsLayout) {
+    const temporalBaseLayout = resolveLayoutConfig({
+      state: {
+        ...effectiveState,
+        webcamLayout: state.webcamLayout,
+        webcamPosition: state.webcamPosition,
+        webcamStyles: state.webcamStyles,
+      },
+      frameConfig: mainRectConfig,
+      activeZoomRegion,
+      currentTime,
+      outputWidth,
+      outputHeight,
+      availableWidth,
+      availableHeight,
+    })
+    const temporalTargetLayout = resolveLayoutConfig({
+      state: {
+        ...effectiveState,
+        webcamLayout: temporalTargetWebcamLayout,
+        webcamPosition: activeWebcamPropertiesRegion.webcam.position,
+        webcamStyles: temporalTargetWebcamStyles,
+      },
+      frameConfig: mainRectConfig,
+      activeZoomRegion,
+      currentTime,
+      outputWidth,
+      outputHeight,
+      availableWidth,
+      availableHeight,
+    })
+
+    resolvedLayout = {
+      mode: webcamPropertiesProgress < 0.5 ? temporalBaseLayout.mode : temporalTargetLayout.mode,
+      desktopConfig: lerpConfig(
+        temporalBaseLayout.desktopConfig,
+        temporalTargetLayout.desktopConfig,
+        webcamPropertiesProgress,
+      ),
+      cameraConfig:
+        temporalBaseLayout.cameraConfig && temporalTargetLayout.cameraConfig
+          ? lerpConfig(temporalBaseLayout.cameraConfig, temporalTargetLayout.cameraConfig, webcamPropertiesProgress)
+          : temporalTargetLayout.cameraConfig || temporalBaseLayout.cameraConfig,
+      cameraFlip: webcamPropertiesProgress < 0.5 ? temporalBaseLayout.cameraFlip : temporalTargetLayout.cameraFlip,
+    }
+  }
+  if (activeMainScreenPropertiesRegion && resolvedLayout.mode === 'side-by-side') {
+    resolvedLayout = {
+      ...resolvedLayout,
+      desktopConfig: applyTemporalTransitionToRect(
+        resolvedLayout.desktopConfig,
+        activeMainScreenPropertiesRegion.transition,
+        mainScreenPropertiesProgress,
+      ),
+    }
+  }
+  if (activeWebcamPropertiesRegion && resolvedLayout.cameraConfig) {
+    resolvedLayout = {
+      ...resolvedLayout,
+      cameraConfig: applyTemporalTransitionToRect(
+        resolvedLayout.cameraConfig,
+        activeWebcamPropertiesRegion.transition,
+        webcamPropertiesProgress,
+      ),
+    }
+  }
+  if (
+    activeWebcamPropertiesRegion &&
+    resolvedLayout.mode === 'side-by-side' &&
+    state.isWebcamVisible !== activeWebcamPropertiesRegion.webcam.isVisible
+  ) {
+    const collapseProgress = state.isWebcamVisible ? webcamPropertiesProgress : 1 - webcamPropertiesProgress
+    resolvedLayout = {
+      ...resolvedLayout,
+      desktopConfig: {
+        ...lerpConfig(resolvedLayout.desktopConfig, mainRectConfig, collapseProgress),
+        zIndex: resolvedLayout.desktopConfig.zIndex,
+      },
+    }
+  }
 
   const effectiveShowDesktopOverlay = false
 
   // --- 6. Draw Media Helper and Transitions ---
-  const lerpConfig = (a: MediaRectConfig, b: MediaRectConfig, p: number): MediaRectConfig => ({
-    x: lerp(a.x, b.x, p),
-    y: lerp(a.y, b.y, p),
-    width: lerp(a.width, b.width, p),
-    height: lerp(a.height, b.height, p),
-    radius: lerp(a.radius, b.radius, p),
-    shadowBlur: lerp(a.shadowBlur, b.shadowBlur, p),
-    shadowOffsetX: lerp(a.shadowOffsetX, b.shadowOffsetX, p),
-    shadowOffsetY: lerp(a.shadowOffsetY, b.shadowOffsetY, p),
-    borderWidth: lerp(a.borderWidth, b.borderWidth, p),
-    shadowColor: p > 0.5 ? b.shadowColor : a.shadowColor,
-    borderColor: p > 0.5 ? b.borderColor : a.borderColor,
-    zIndex: p > 0.5 ? b.zIndex : a.zIndex,
-  })
-
   const drawMediaToConfig = (
     config: MediaRectConfig,
     source: CanvasImageSource,
@@ -1109,7 +1283,7 @@ export const drawScene = (
 
   const cameraSource = webcamVideoElement
   const cameraDims = webcamDims
-  const cameraCrop = webcamIsRenderable ? state.webcamStyles.crop : null
+  const cameraCrop = webcamSourceIsRenderable ? resolvedWebcam.styles.crop : null
   const normalDesktopConfig = resolvedLayout.desktopConfig
   const normalCameraConfig = resolvedLayout.cameraConfig
   const canSwapCamera = false
@@ -1142,7 +1316,7 @@ export const drawScene = (
             cameraDims.width,
             cameraDims.height,
             resolvedLayout.cameraFlip,
-            1,
+            resolvedWebcam.alpha,
             cameraCrop,
           ),
       })
@@ -1165,7 +1339,7 @@ export const drawScene = (
             cameraDims.width,
             cameraDims.height,
             resolvedLayout.cameraFlip,
-            1,
+            resolvedWebcam.alpha,
             cameraCrop,
           ),
       })
@@ -1199,7 +1373,7 @@ export const drawScene = (
               cameraDims.width,
               cameraDims.height,
               resolvedLayout.cameraFlip,
-              tNormal,
+              tNormal * resolvedWebcam.alpha,
               cameraCrop,
             ),
         })
@@ -1212,7 +1386,7 @@ export const drawScene = (
               cameraDims.width,
               cameraDims.height,
               resolvedLayout.cameraFlip,
-              tSwapped,
+              tSwapped * resolvedWebcam.alpha,
               cameraCrop,
             ),
         })
@@ -1241,7 +1415,7 @@ export const drawScene = (
               cameraDims.width,
               cameraDims.height,
               resolvedLayout.cameraFlip,
-              1,
+              resolvedWebcam.alpha,
               cameraCrop,
             ),
         })
@@ -1273,7 +1447,7 @@ export const drawScene = (
             cameraDims.width,
             cameraDims.height,
             resolvedLayout.cameraFlip,
-            tNormal,
+            tNormal * resolvedWebcam.alpha,
             cameraCrop,
           ),
       })
@@ -1301,7 +1475,7 @@ export const drawScene = (
             cameraDims.width,
             cameraDims.height,
             resolvedLayout.cameraFlip,
-            tSwapped,
+            tSwapped * resolvedWebcam.alpha,
             cameraCrop,
           ),
       })
@@ -1338,7 +1512,7 @@ export const drawScene = (
             cameraDims.width,
             cameraDims.height,
             resolvedLayout.cameraFlip,
-            1,
+            resolvedWebcam.alpha,
             cameraCrop,
           ),
       })
@@ -1358,6 +1532,7 @@ export const drawScene = (
       config: MediaRectConfig
       isFlipped: boolean
       crop: RenderableState['webcamStyles']['crop'] | null
+      alpha: number
     }
   >()
   activeFloatingMonitorRegions.forEach((region) => {
@@ -1460,6 +1635,7 @@ export const drawScene = (
       config,
       isFlipped: region.isFlipped,
       crop: region.crop,
+      alpha: 1,
     })
     draws.push({
       zIndex: config.zIndex,
@@ -1477,10 +1653,11 @@ export const drawScene = (
           config: normalDesktopConfig,
           isFlipped: false,
           crop: null,
+          alpha: 1,
         }
       : null
     const webcamSlot =
-      cameraSource && cameraDims && normalCameraConfig
+      cameraSource && cameraDims && normalCameraConfig && resolvedWebcam.alpha > 0
         ? {
             source: cameraSource,
             width: cameraDims.width,
@@ -1488,6 +1665,7 @@ export const drawScene = (
             config: normalCameraConfig,
             isFlipped: resolvedLayout.cameraFlip,
             crop: cameraCrop,
+            alpha: resolvedWebcam.alpha,
           }
         : null
     const getSwapSlot = (participant: CameraSwapRegion['origin']) => {
@@ -1521,7 +1699,7 @@ export const drawScene = (
           sourceSlot.width,
           sourceSlot.height,
           destinationStyle.isFlipped,
-          alpha,
+          alpha * sourceSlot.alpha,
           destinationStyle.crop,
         )
 
@@ -1535,7 +1713,7 @@ export const drawScene = (
             targetSlot.width,
             targetSlot.height,
             targetSlot.isFlipped,
-            alpha,
+            alpha * targetSlot.alpha,
             targetSlot.crop,
           )
         const drawOriginInConfig = (alpha: number) =>
@@ -1545,7 +1723,7 @@ export const drawScene = (
             originSlot.width,
             originSlot.height,
             originSlot.isFlipped,
-            alpha,
+            alpha * originSlot.alpha,
             originSlot.crop,
           )
 

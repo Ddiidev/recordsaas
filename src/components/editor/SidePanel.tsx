@@ -108,6 +108,7 @@ export function SidePanel() {
     blurRegions,
     speedRegions,
     swapRegions,
+    temporalPropertiesRegions,
     mediaAudioRegions,
     changeSoundRegions,
     floatingMonitorRegions,
@@ -127,6 +128,7 @@ export function SidePanel() {
       blurRegions: state.blurRegions,
       speedRegions: state.speedRegions,
       swapRegions: state.swapRegions,
+      temporalPropertiesRegions: state.temporalPropertiesRegions,
       mediaAudioRegions: state.mediaAudioRegions,
       changeSoundRegions: state.changeSoundRegions,
       floatingMonitorRegions: state.floatingMonitorRegions,
@@ -149,6 +151,7 @@ export function SidePanel() {
       blurRegions[selectedRegionId] ||
       speedRegions[selectedRegionId] ||
       swapRegions[selectedRegionId] ||
+      temporalPropertiesRegions[selectedRegionId] ||
       mediaAudioRegions[selectedRegionId] ||
       changeSoundRegions[selectedRegionId] ||
       floatingMonitorRegions[selectedRegionId]
@@ -160,6 +163,7 @@ export function SidePanel() {
     blurRegions,
     speedRegions,
     swapRegions,
+    temporalPropertiesRegions,
     mediaAudioRegions,
     changeSoundRegions,
     floatingMonitorRegions,

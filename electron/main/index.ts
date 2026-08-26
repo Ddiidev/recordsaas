@@ -8,7 +8,7 @@ import { Readable } from 'node:stream'
 import Store from 'electron-store'
 import { VITE_PUBLIC } from './lib/constants'
 import { prepareExportExperimentLog } from './lib/export-experiment-log'
-import { setupLogging } from './lib/logging'
+import { logRuntimeDiagnostics, setupLogging } from './lib/logging'
 import { resolveMediaRequestPath } from './lib/media-url'
 import { registerIpcHandlers } from './ipc'
 import { createRecorderWindow } from './windows/recorder-window'
@@ -38,7 +38,6 @@ const enabledFeatures = ['WebCodecs', 'WebCodecsExperimental']
 if (process.platform === 'linux') enabledFeatures.push('GlobalShortcutsPortal')
 app.commandLine.appendSwitch('enable-features', enabledFeatures.join(','))
 app.commandLine.appendSwitch('enable-blink-features', 'WebCodecs,WebCodecsExperimental')
-app.commandLine.appendSwitch('disable-gpu-vsync')
 
 const store = new Store()
 if (store.get('general.forceHighPerformanceGpu', false)) {
@@ -222,6 +221,7 @@ app.on('activate', () => {
 
 app.whenReady().then(async () => {
   log.info('[App] Ready. Initializing...')
+  void logRuntimeDiagnostics()
   const exportExperimentLogPath = prepareExportExperimentLog()
   if (exportExperimentLogPath) {
     log.info(`[ExportExperiment] Fresh diagnostics log: ${exportExperimentLogPath}`)

@@ -3,6 +3,7 @@ import type {
   ProjectActions,
   Slice,
   CameraSwapRegion,
+  TemporalPropertiesRegion,
   WebcamLayout,
   WebcamPosition,
   WebcamStyles,
@@ -67,6 +68,7 @@ export const initialProjectState: ProjectState = {
   systemAudioMuted: false,
   recordingSyncOffsetMs: 0,
   systemAudioSyncOffsetMs: 0,
+  webcamSyncOffsetMs: 0,
   captureSourceOffsetsMs: { screen: 0, webcam: 0, recording: 0, systemAudio: 0 },
   audioWaveformVisibility: { recording: true, systemAudio: true },
   mediaAudioClip: null,
@@ -152,6 +154,7 @@ const createAssetTimeline = (
   speedRegions: {},
   blurRegions: {},
   swapRegions: {},
+  temporalPropertiesRegions: {},
   floatingMonitorRegions: {},
   mediaAudioClip: null,
   mediaAudioRegions: {},
@@ -248,6 +251,11 @@ const parseAssetTimeline = (
       timeline.swapRegions,
       fallback.timelineLanes[0]?.id || createDefaultTimelineLane().id,
       timeline.floatingMonitorRegions,
+    ),
+    temporalPropertiesRegions: parseTemporalPropertiesRegions(
+      timeline.temporalPropertiesRegions,
+      getFallbackLaneId(timelineLanes),
+      initialWebcamState.webcamLayout,
     ),
     floatingMonitorRegions: timeline.floatingMonitorRegions || {},
     mediaAudioClip,
@@ -684,7 +692,10 @@ const parseWebcamStyles = (value: unknown): WebcamStyles => {
     nextStyles.shape = styles.shape
   }
   if (typeof styles.borderRadius === 'number' && Number.isFinite(styles.borderRadius)) {
-    nextStyles.borderRadius = Math.max(0, Math.min(50, styles.borderRadius))
+    nextStyles.borderRadius = Math.max(
+      DEFAULTS.CAMERA.STYLE.RADIUS.min,
+      Math.min(DEFAULTS.CAMERA.STYLE.RADIUS.max, styles.borderRadius),
+    )
   }
   if (typeof styles.size === 'number' && Number.isFinite(styles.size)) {
     nextStyles.size = Math.max(
@@ -734,6 +745,40 @@ const parseWebcamStyles = (value: unknown): WebcamStyles => {
   nextStyles.crop = normalizeWebcamCrop(styles.crop, nextStyles.crop)
 
   return nextStyles
+}
+
+const parseTemporalPropertiesRegions = (
+  value: unknown,
+  fallbackLaneId: string,
+  fallbackWebcamLayout: WebcamLayout,
+): Record<string, TemporalPropertiesRegion> => {
+  if (!value || typeof value !== 'object') return {}
+
+  return Object.entries(value as Record<string, unknown>).reduce(
+    (regions, [regionId, rawValue]) => {
+      if (!rawValue || typeof rawValue !== 'object') return regions
+      const region = rawValue as Partial<TemporalPropertiesRegion>
+      const webcam = region.webcam && typeof region.webcam === 'object' ? region.webcam : null
+      if (!webcam) return regions
+
+      const id = typeof region.id === 'string' && region.id.length > 0 ? region.id : regionId
+      if (!id) return regions
+
+      regions[id] = {
+        ...region,
+        id,
+        type: 'temporal-properties',
+        laneId: typeof region.laneId === 'string' && region.laneId.length > 0 ? region.laneId : fallbackLaneId,
+        target: region.target === 'main-screen' ? 'main-screen' : 'webcam',
+        webcam: {
+          ...webcam,
+          layout: parseWebcamLayout(webcam.layout || fallbackWebcamLayout),
+        },
+      } as TemporalPropertiesRegion
+      return regions
+    },
+    {} as Record<string, TemporalPropertiesRegion>,
+  )
 }
 
 const parseSwapRegion = (
@@ -1112,6 +1157,7 @@ export const createProjectSlice: Slice<ProjectState, ProjectActions> = (set, get
       state.systemAudioMuted = false
       state.recordingSyncOffsetMs = 0
       state.systemAudioSyncOffsetMs = 0
+      state.webcamSyncOffsetMs = 0
       state.captureSourceOffsetsMs = { screen: 0, webcam: 0, recording: 0, systemAudio: 0 }
       state.audioWaveformVisibility = { recording: true, systemAudio: true }
       state.hasAudioTrack = !!audioUrl || !!systemAudioUrl
@@ -1177,10 +1223,17 @@ export const createProjectSlice: Slice<ProjectState, ProjectActions> = (set, get
           region.laneId = CONTENT_ROOT_LANE_ID
         })
         const fallbackTimelineLaneId = getFallbackLaneId(state.timelineLanes)
+        const parsedWebcamLayout =
+          'webcamLayout' in parsedData ? parseWebcamLayout(parsedData.webcamLayout) : state.webcamLayout
         state.swapRegions = parseSwapRegions(
           parsedData.swapRegions,
           fallbackTimelineLaneId,
           parsedData.floatingMonitorRegions,
+        )
+        state.temporalPropertiesRegions = parseTemporalPropertiesRegions(
+          parsedData.temporalPropertiesRegions,
+          fallbackTimelineLaneId,
+          parsedWebcamLayout,
         )
         state.mediaAudioClip = parsedMediaAudioClip
         state.floatingMonitors = parsedFloatingMonitors
@@ -1224,6 +1277,7 @@ export const createProjectSlice: Slice<ProjectState, ProjectActions> = (set, get
         state.systemAudioMuted = parsedData.systemAudioMuted === true
         state.recordingSyncOffsetMs = clampSyncOffsetMs(parsedData.recordingSyncOffsetMs)
         state.systemAudioSyncOffsetMs = clampSyncOffsetMs(parsedData.systemAudioSyncOffsetMs)
+        state.webcamSyncOffsetMs = clampSyncOffsetMs(parsedData.webcamSyncOffsetMs)
         state.captureSourceOffsetsMs = parseCaptureSourceOffsetsMs(parsedData.captureSourceOffsetsMs)
         state.audioWaveformVisibility = parseAudioWaveformVisibility(parsedData.audioWaveformVisibility)
         state.hasAudioTrack = !!state.audioUrl || !!state.systemAudioUrl || !!state.mediaAudioClip
@@ -1239,9 +1293,7 @@ export const createProjectSlice: Slice<ProjectState, ProjectActions> = (set, get
           fallbackTimelineLaneId,
         )
         state.changeSoundRegions = parseChangeSoundRegions(parsedData.changeSoundRegions)
-        if ('webcamLayout' in parsedData) {
-          state.webcamLayout = parseWebcamLayout(parsedData.webcamLayout)
-        }
+        state.webcamLayout = parsedWebcamLayout
         if ('webcamPosition' in parsedData) {
           state.webcamPosition = parseWebcamPosition(parsedData.webcamPosition)
         }
@@ -1428,6 +1480,7 @@ export const createProjectSlice: Slice<ProjectState, ProjectActions> = (set, get
         ...state.speedRegions,
         ...state.blurRegions,
         ...state.swapRegions,
+        ...state.temporalPropertiesRegions,
         ...state.changeSoundRegions,
       }).forEach((region) => {
         if (region.startTime + region.duration > duration) {
@@ -1481,6 +1534,7 @@ export const createProjectSlice: Slice<ProjectState, ProjectActions> = (set, get
       state.speedRegions = {}
       state.blurRegions = {}
       state.swapRegions = {}
+      state.temporalPropertiesRegions = {}
       state.mediaAudioRegions = {}
       state.changeSoundRegions = {}
       state.timelineLanes = [createDefaultTimelineLane()]
@@ -1561,6 +1615,12 @@ export const createProjectSlice: Slice<ProjectState, ProjectActions> = (set, get
     set((state) => {
       if (state.assetTimelineEditing) return
       state.systemAudioSyncOffsetMs = clampSyncOffsetMs(offsetMs)
+    })
+  },
+  setWebcamSyncOffsetMs: (offsetMs) => {
+    set((state) => {
+      if (state.assetTimelineEditing) return
+      state.webcamSyncOffsetMs = clampSyncOffsetMs(offsetMs)
     })
   },
   setAudioWaveformVisible: (source, visible) => {
@@ -1783,6 +1843,7 @@ export const createProjectSlice: Slice<ProjectState, ProjectActions> = (set, get
           systemAudioMuted: state.systemAudioMuted,
           recordingSyncOffsetMs: state.recordingSyncOffsetMs,
           systemAudioSyncOffsetMs: state.systemAudioSyncOffsetMs,
+          webcamSyncOffsetMs: state.webcamSyncOffsetMs,
           captureSourceOffsetsMs: cloneSerializable(state.captureSourceOffsetsMs),
           audioWaveformVisibility: cloneSerializable(state.audioWaveformVisibility),
           volume: state.volume,
@@ -1806,6 +1867,7 @@ export const createProjectSlice: Slice<ProjectState, ProjectActions> = (set, get
           speedRegions: cloneSerializable(state.speedRegions),
           blurRegions: cloneSerializable(state.blurRegions),
           swapRegions: cloneSerializable(state.swapRegions),
+          temporalPropertiesRegions: cloneSerializable(state.temporalPropertiesRegions),
           floatingMonitorRegions: cloneSerializable(state.floatingMonitorRegions),
           cursorStyles: cloneSerializable(state.cursorStyles),
           isWebcamVisible: state.isWebcamVisible,
@@ -1831,6 +1893,7 @@ export const createProjectSlice: Slice<ProjectState, ProjectActions> = (set, get
       state.systemAudioMuted = false
       state.recordingSyncOffsetMs = 0
       state.systemAudioSyncOffsetMs = 0
+      state.webcamSyncOffsetMs = 0
       state.captureSourceOffsetsMs = { screen: 0, webcam: 0, recording: 0, systemAudio: 0 }
       state.audioWaveformVisibility = { recording: true, systemAudio: true }
       state.volume = 1
@@ -1847,6 +1910,7 @@ export const createProjectSlice: Slice<ProjectState, ProjectActions> = (set, get
       state.speedRegions = assetTimeline.speedRegions
       state.blurRegions = assetTimeline.blurRegions
       state.swapRegions = assetTimeline.swapRegions
+      state.temporalPropertiesRegions = assetTimeline.temporalPropertiesRegions
       state.floatingMonitorRegions = assetTimeline.floatingMonitorRegions
       state.cursorStyles = assetCursorStyles
       state.mediaAudioClip = cloneSerializable(assetTimeline.mediaAudioClip)
@@ -1884,6 +1948,7 @@ export const createProjectSlice: Slice<ProjectState, ProjectActions> = (set, get
           speedRegions: cloneSerializable(state.speedRegions),
           blurRegions: cloneSerializable(state.blurRegions),
           swapRegions: cloneSerializable(state.swapRegions),
+          temporalPropertiesRegions: cloneSerializable(state.temporalPropertiesRegions),
           floatingMonitorRegions: cloneSerializable(state.floatingMonitorRegions),
           mediaAudioClip: cloneSerializable(state.mediaAudioClip),
           mediaAudioRegions: cloneSerializable(state.mediaAudioRegions),
@@ -1905,6 +1970,7 @@ export const createProjectSlice: Slice<ProjectState, ProjectActions> = (set, get
       state.systemAudioMuted = main.systemAudioMuted
       state.recordingSyncOffsetMs = main.recordingSyncOffsetMs ?? 0
       state.systemAudioSyncOffsetMs = main.systemAudioSyncOffsetMs ?? 0
+      state.webcamSyncOffsetMs = main.webcamSyncOffsetMs ?? 0
       state.captureSourceOffsetsMs = main.captureSourceOffsetsMs ?? {
         screen: 0,
         webcam: 0,
@@ -1933,6 +1999,7 @@ export const createProjectSlice: Slice<ProjectState, ProjectActions> = (set, get
       state.speedRegions = main.speedRegions
       state.blurRegions = main.blurRegions
       state.swapRegions = main.swapRegions
+      state.temporalPropertiesRegions = main.temporalPropertiesRegions
       state.floatingMonitorRegions = main.floatingMonitorRegions
       state.cursorStyles = main.cursorStyles
       state.isWebcamVisible = main.isWebcamVisible

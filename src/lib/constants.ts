@@ -133,6 +133,7 @@ export const DEFAULTS = {
     },
     BORDER: {
       WIDTH: { min: 0, max: 20, step: 1, defaultValue: 4 },
+      OPACITY: { min: 0, max: 1, step: 0.01, defaultValue: 0.2 },
       DEFAULT_COLOR_HEX: '#ffffff',
       DEFAULT_COLOR_RGBA: 'rgba(255, 255, 255, 0.2)',
     },
@@ -140,7 +141,7 @@ export const DEFAULTS = {
   CAMERA: {
     STYLE: {
       SHAPE: { defaultValue: 'square' as const, values: ['circle', 'square', 'rectangle', 'phone'] as const },
-      RADIUS: { min: 0, max: 50, step: 1, defaultValue: 35 },
+      RADIUS: { min: 0, max: 100, step: 1, defaultValue: 16 },
       FLIP: { defaultValue: false },
       SCALE_ON_ZOOM: { defaultValue: true },
       BORDER: {

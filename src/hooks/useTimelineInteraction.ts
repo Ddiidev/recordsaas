@@ -242,6 +242,7 @@ export const useTimelineInteraction = ({
                 ...Object.values(state.speedRegions),
                 ...Object.values(state.blurRegions),
                 ...Object.values(state.swapRegions),
+                ...Object.values(state.temporalPropertiesRegions),
                 ...Object.values(state.mediaAudioRegions),
                 ...Object.values(state.changeSoundRegions),
               ].filter((r) => r.id !== dragRegion.id && r.laneId === lane)
@@ -295,6 +296,7 @@ export const useTimelineInteraction = ({
               ...Object.values(state.speedRegions),
               ...Object.values(state.blurRegions),
               ...Object.values(state.swapRegions),
+              ...Object.values(state.temporalPropertiesRegions),
               ...Object.values(state.mediaAudioRegions),
               ...Object.values(state.changeSoundRegions),
             ].filter(
@@ -331,6 +333,7 @@ export const useTimelineInteraction = ({
               ...Object.values(state.speedRegions),
               ...Object.values(state.blurRegions),
               ...Object.values(state.swapRegions),
+              ...Object.values(state.temporalPropertiesRegions),
               ...Object.values(state.mediaAudioRegions),
               ...Object.values(state.changeSoundRegions),
             ].filter(
@@ -458,6 +461,7 @@ export const useTimelineInteraction = ({
                   ...Object.values(state.speedRegions),
                   ...Object.values(state.blurRegions),
                   ...Object.values(state.swapRegions),
+                  ...Object.values(state.temporalPropertiesRegions),
                   ...Object.values(state.mediaAudioRegions),
                   ...Object.values(state.changeSoundRegions),
                 ].filter((r) => r.id !== dragRegion.id && r.laneId === lane)
@@ -511,6 +515,7 @@ export const useTimelineInteraction = ({
                 ...Object.values(state.speedRegions),
                 ...Object.values(state.blurRegions),
                 ...Object.values(state.swapRegions),
+                ...Object.values(state.temporalPropertiesRegions),
                 ...Object.values(state.mediaAudioRegions),
                 ...Object.values(state.changeSoundRegions),
               ].filter(
@@ -556,6 +561,7 @@ export const useTimelineInteraction = ({
                 ...Object.values(state.speedRegions),
                 ...Object.values(state.blurRegions),
                 ...Object.values(state.swapRegions),
+                ...Object.values(state.temporalPropertiesRegions),
                 ...Object.values(state.mediaAudioRegions),
                 ...Object.values(state.changeSoundRegions),
               ].filter(

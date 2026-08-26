@@ -5,6 +5,7 @@ import { dialog } from 'electron'
 import { createRequire } from 'node:module'
 import { createHash } from 'node:crypto'
 import { MOUSE_RECORDING_FPS } from '../lib/constants'
+import { getMainLogFilePath } from '../lib/logging'
 import { MOUSE_BUTTONS } from '../lib/system-constants'
 import * as winCursorManager from '../lib/win-cursor-manager'
 import * as macosCursorManager from '../lib/macos-cursor-manager'
@@ -401,23 +402,26 @@ class MacOSMouseTracker extends EventEmitter implements IMouseTracker {
 
 // --- Factory Function ---
 export function createMouseTracker(): IMouseTracker | null {
+  const dependencyMissingMessage = (platform: string) =>
+    `Could not load the required module for mouse tracking on ${platform}.\n\nDiagnostic logs:\n${getMainLogFilePath()}`
+
   switch (process.platform) {
     case 'linux':
       if (!X11Module) {
-        dialog.showErrorBox('Dependency Missing', 'Could not load the required module for mouse tracking on Linux.')
+        dialog.showErrorBox('Dependency Missing', dependencyMissingMessage('Linux'))
         return null
       }
       return new LinuxMouseTracker()
     case 'win32':
       if (!mouseEvents) {
-        dialog.showErrorBox('Dependency Missing', 'Could not load the required module for mouse tracking on Windows.')
+        dialog.showErrorBox('Dependency Missing', dependencyMissingMessage('Windows'))
         return null
       }
       return new WindowsMouseTracker()
 
     case 'darwin':
       if (!iohook) {
-        dialog.showErrorBox('Dependency Missing', 'Could not load the required module for mouse tracking on macOS.')
+        dialog.showErrorBox('Dependency Missing', dependencyMissingMessage('macOS'))
         return null
       }
       return new MacOSMouseTracker()

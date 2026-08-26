@@ -80,9 +80,9 @@ export const getWebcamCssAspectRatio = (shape: WebcamShape): string => {
 }
 
 export const getWebcamCssBorderRadius = (shape: WebcamShape, borderRadius: number): string =>
-  shape === 'circle' ? '50%' : `${borderRadius}%`
+  shape === 'circle' ? '50%' : `${Math.max(0, borderRadius)}px`
 
 export const getWebcamRadius = (shape: WebcamShape, width: number, height: number, borderRadius: number): number => {
   const maxRadius = Math.min(width, height) / 2
-  return shape === 'circle' ? maxRadius : maxRadius * (borderRadius / 50)
+  return shape === 'circle' ? maxRadius : Math.max(0, Math.min(borderRadius, maxRadius))
 }
