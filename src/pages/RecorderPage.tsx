@@ -51,6 +51,11 @@ const WEBCAM_RELEASE_DELAY_MS = 1000
 const RECORDER_DEVICE_LABEL_MAX_LENGTH = 50
 const CREATE_RECORDING_PROFILE_ACTION = '__create_recording_profile__'
 const TAKE_MODE_SETTING_KEY = 'recorder.takeModeEnabled'
+const WEBCAM_PREVIEW_CONSTRAINTS: MediaTrackConstraints = {
+  width: { ideal: 1280 },
+  height: { ideal: 720 },
+  frameRate: { ideal: 30 },
+}
 
 const EMPTY_AUTH_SESSION: AuthSession = {
   user: null,
@@ -113,11 +118,14 @@ export function RecorderPage() {
   const [appVersion, setAppVersion] = useState<string>('')
   const [takeModeEnabled, setTakeModeEnabled] = useState(false)
   const [currentTakeNumber, setCurrentTakeNumber] = useState(1)
+  const [useFfmpegWebcamPreview, setUseFfmpegWebcamPreview] = useState(false)
+  const [ffmpegWebcamPreviewUrl, setFfmpegWebcamPreviewUrl] = useState<string | null>(null)
 
   const { platform, webcams, mics, windowsAudioDevices, isInitializing, reload: reloadDevices } = useDeviceManager()
   const webcamPreviewRef = useRef<HTMLVideoElement>(null)
   const webcamStreamRef = useRef<MediaStream | null>(null)
   const webcamPreviewRequestIdRef = useRef(0)
+  const webcamPreviewStartRef = useRef<Promise<void>>(Promise.resolve())
   const preparationCountdownIntervalRef = useRef<number | null>(null)
   const hasRequestedInitialRecordingAnalysisRef = useRef(false)
   const encoderWarningResolverRef = useRef<((decision: EncoderWarningDecision) => void) | null>(null)
@@ -404,7 +412,7 @@ export function RecorderPage() {
   useEffect(() => {
     const videoEl = webcamPreviewRef.current
 
-    if (recordingState !== 'idle' || selectedWebcamId === 'none' || !videoEl) {
+    if (isInitializing || recordingState !== 'idle' || selectedWebcamId === 'none' || !videoEl) {
       webcamPreviewRequestIdRef.current += 1
       teardownWebcamPreview()
       return
@@ -413,14 +421,20 @@ export function RecorderPage() {
     const requestId = webcamPreviewRequestIdRef.current + 1
     webcamPreviewRequestIdRef.current = requestId
     const isCurrentRequest = () => webcamPreviewRequestIdRef.current === requestId
+    const previousPreviewStart = webcamPreviewStartRef.current
 
     const startStream = async () => {
+      await previousPreviewStart
+      if (!isCurrentRequest()) return
+
       teardownWebcamPreview()
+      setUseFfmpegWebcamPreview(false)
+      setFfmpegWebcamPreviewUrl(null)
       let permissionStream: MediaStream | null = null
       let stream: MediaStream | null = null
 
       try {
-        permissionStream = await navigator.mediaDevices.getUserMedia({ video: true })
+        permissionStream = await navigator.mediaDevices.getUserMedia({ video: WEBCAM_PREVIEW_CONSTRAINTS })
         if (!isCurrentRequest()) {
           stopPreviewStream(permissionStream)
           return
@@ -444,7 +458,7 @@ export function RecorderPage() {
           stopPreviewStream(stream)
           stream = null
           stream = await navigator.mediaDevices.getUserMedia({
-            video: { deviceId: { exact: matchedBrowserDevice.deviceId } },
+            video: { ...WEBCAM_PREVIEW_CONSTRAINTS, deviceId: { exact: matchedBrowserDevice.deviceId } },
           })
         }
 
@@ -456,7 +470,11 @@ export function RecorderPage() {
         webcamStreamRef.current = stream
         videoEl.srcObject = stream
       } catch (error) {
-        console.error('Failed to start webcam preview stream:', error)
+        const errorDetails = error instanceof DOMException ? `${error.name}: ${error.message}` : String(error)
+        console.error('Failed to start webcam preview stream:', errorDetails)
+        if (platform === 'win32' && error instanceof DOMException && error.name === 'NotReadableError') {
+          setUseFfmpegWebcamPreview(true)
+        }
         if (stream) {
           stopPreviewStream(stream)
         }
@@ -474,14 +492,39 @@ export function RecorderPage() {
       }
     }
 
-    void startStream()
+    webcamPreviewStartRef.current = startStream()
     return () => {
       if (webcamPreviewRequestIdRef.current === requestId) {
         webcamPreviewRequestIdRef.current += 1
       }
       teardownWebcamPreview()
     }
-  }, [selectedWebcamId, platform, recordingState, webcams, stopPreviewStream, teardownWebcamPreview])
+  }, [isInitializing, selectedWebcamId, platform, recordingState, webcams, stopPreviewStream, teardownWebcamPreview])
+
+  useEffect(() => {
+    if (!useFfmpegWebcamPreview || recordingState !== 'idle' || selectedWebcamId === 'none') {
+      void window.electronAPI.stopDshowPreview()
+      return
+    }
+
+    const webcam = webcams.find((device) => device.id === selectedWebcamId)
+    if (!webcam) return
+
+    setFfmpegWebcamPreviewUrl(null)
+    const stopListening = window.electronAPI.onDshowPreviewFrame(({ deviceLabel, frameUrl }) => {
+      if (deviceLabel === webcam.name) {
+        setFfmpegWebcamPreviewUrl(frameUrl)
+      }
+    })
+
+    window.electronAPI.startDshowPreview({ deviceLabel: webcam.name }).catch((error) => {
+      console.warn('Failed to start FFmpeg webcam preview:', error)
+    })
+    return () => {
+      stopListening()
+      void window.electronAPI.stopDshowPreview()
+    }
+  }, [useFfmpegWebcamPreview, recordingState, selectedWebcamId, webcams])
 
   useEffect(() => {
     return () => {
@@ -593,12 +636,14 @@ export function RecorderPage() {
     })
 
   const startRecordingAfterPreparation = async (
-    areaGeometry: {
-      x: number
-      y: number
-      width: number
-      height: number
-    } | undefined,
+    areaGeometry:
+      | {
+          x: number
+          y: number
+          width: number
+          height: number
+        }
+      | undefined,
     webcamReleasePromise: Promise<void>,
   ) => {
     await webcamReleasePromise
@@ -718,6 +763,17 @@ export function RecorderPage() {
       if (result.canceled) setActionInProgress('none')
     } catch (error) {
       console.error('Failed to import project manually:', error)
+      setActionInProgress('none')
+    }
+  }
+
+  const handleRecoverDraft = async (draftFolderPath: string) => {
+    setActionInProgress('loading')
+    try {
+      const result = await window.electronAPI.openRecordingDraft(draftFolderPath)
+      if (result.canceled) setActionInProgress('none')
+    } catch (error) {
+      console.error('Failed to recover recording draft:', error)
       setActionInProgress('none')
     }
   }
@@ -1185,7 +1241,11 @@ export function RecorderPage() {
             <div className="recorder-main">
               <div className="webcam-preview-container">
                 {isWebcamPreviewVisible ? (
-                  <video ref={webcamPreviewRef} autoPlay playsInline muted className="h-full w-full object-cover" />
+                  useFfmpegWebcamPreview && ffmpegWebcamPreviewUrl ? (
+                    <img src={ffmpegWebcamPreviewUrl} alt="Webcam preview" className="h-full w-full object-cover" />
+                  ) : (
+                    <video ref={webcamPreviewRef} autoPlay playsInline muted className="h-full w-full object-cover" />
+                  )
                 ) : (
                   <div className="flex flex-col items-center gap-2 text-muted-foreground/40">
                     <DeviceComputerCameraOff size={40} />
@@ -1219,6 +1279,9 @@ export function RecorderPage() {
         }}
         onImportManually={() => {
           void handleImportProjectManually()
+        }}
+        onRecoverDraft={(draftFolderPath) => {
+          void handleRecoverDraft(draftFolderPath)
         }}
       />
 

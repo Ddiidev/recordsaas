@@ -285,6 +285,14 @@ export const electronAPI = {
   getDisplays: (): Promise<DisplayInfo[]> => ipcRenderer.invoke('desktop:get-displays'),
   getDshowDevices: (): Promise<{ video: DshowDevice[]; audio: DshowDevice[] }> =>
     ipcRenderer.invoke('desktop:get-dshow-devices'),
+  startDshowPreview: (options: { deviceLabel: string }): Promise<void> =>
+    ipcRenderer.invoke('desktop:start-dshow-preview', options),
+  stopDshowPreview: (): Promise<void> => ipcRenderer.invoke('desktop:stop-dshow-preview'),
+  onDshowPreviewFrame: (callback: (payload: { deviceLabel: string; frameUrl: string }) => void): (() => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, payload: { deviceLabel: string; frameUrl: string }) => callback(payload)
+    ipcRenderer.on('desktop:dshow-preview-frame', listener)
+    return () => ipcRenderer.removeListener('desktop:dshow-preview-frame', listener)
+  },
   getWindowsAudioDevices: (): Promise<
     {
       id: string

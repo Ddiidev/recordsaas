@@ -1,7 +1,7 @@
 // Handlers for desktop-related IPC (displays, sources, cursor).
 
 import { IpcMainEvent, IpcMainInvokeEvent, screen, dialog, app } from 'electron'
-import { exec } from 'node:child_process'
+import { exec, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import log from 'electron-log/main'
 import fs from 'node:fs/promises'
 import path from 'node:path'
@@ -104,6 +104,85 @@ export async function getDshowDevices(): Promise<{
       resolve({ video, audio })
     })
   })
+}
+
+const dshowPreviewProcesses = new Map<number, ChildProcessWithoutNullStreams>()
+const JPEG_START = Buffer.from([0xff, 0xd8])
+const JPEG_END = Buffer.from([0xff, 0xd9])
+
+const stopDshowPreviewProcess = (webContentsId: number) => {
+  const preview = dshowPreviewProcesses.get(webContentsId)
+  if (!preview) return
+  dshowPreviewProcesses.delete(webContentsId)
+  preview.kill('SIGKILL')
+}
+
+export async function startDshowPreview(
+  event: IpcMainInvokeEvent,
+  { deviceLabel }: { deviceLabel: string },
+): Promise<void> {
+  if (process.platform !== 'win32' || !deviceLabel.trim()) {
+    throw new Error('DirectShow preview is only available for a selected Windows camera.')
+  }
+
+  stopDshowPreviewProcess(event.sender.id)
+  const FFMPEG_PATH = getFFmpegPath()
+  const args = [
+    '-hide_banner',
+    '-loglevel',
+    'error',
+    '-f',
+    'dshow',
+    '-framerate',
+    '30',
+    '-video_size',
+    '1280x720',
+    '-i',
+    `video=${deviceLabel}`,
+    '-vf',
+    'fps=15,scale=640:-2',
+    '-f',
+    'image2pipe',
+    '-c:v',
+    'mjpeg',
+    '-',
+  ]
+
+  const preview = spawn(FFMPEG_PATH, args, { windowsHide: true })
+  dshowPreviewProcesses.set(event.sender.id, preview)
+  let pending = Buffer.alloc(0)
+  preview.stdout.on('data', (chunk: Buffer) => {
+    pending = Buffer.concat([pending, chunk])
+    while (pending.length > 0) {
+      const start = pending.indexOf(JPEG_START)
+      if (start < 0) {
+        pending = pending.subarray(Math.max(0, pending.length - 1))
+        return
+      }
+      if (start > 0) pending = pending.subarray(start)
+      const end = pending.indexOf(JPEG_END, JPEG_START.length)
+      if (end < 0) return
+
+      const image = pending.subarray(0, end + JPEG_END.length)
+      pending = pending.subarray(end + JPEG_END.length)
+      if (!event.sender.isDestroyed()) {
+        event.sender.send('desktop:dshow-preview-frame', {
+          deviceLabel,
+          frameUrl: `data:image/jpeg;base64,${image.toString('base64')}`,
+        })
+      }
+    }
+  })
+  preview.once('error', (error) => log.warn(`[Desktop] DirectShow preview failed to start: ${error.message}`))
+  preview.once('close', () => {
+    if (dshowPreviewProcesses.get(event.sender.id) === preview) {
+      dshowPreviewProcesses.delete(event.sender.id)
+    }
+  })
+}
+
+export async function stopDshowPreview(event: IpcMainInvokeEvent): Promise<void> {
+  stopDshowPreviewProcess(event.sender.id)
 }
 
 export async function getCursorThemes(): Promise<string[]> {

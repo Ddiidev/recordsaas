@@ -5,6 +5,7 @@ import log from 'electron-log/main'
 import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import path from 'node:path'
 import fsPromises from 'node:fs/promises'
+import type { Dirent, Stats } from 'node:fs'
 import { constants as osConstants, cpus, setPriority } from 'node:os'
 import {
   app,
@@ -2958,7 +2959,14 @@ export async function startRecording(options: any) {
         }
         break
       case 'win32':
-        micInputArgs.push('-f', 'dshow', '-thread_queue_size', WIN32_DSHOW_MIC_THREAD_QUEUE_SIZE, '-i', `audio=${mic.deviceLabel}`)
+        micInputArgs.push(
+          '-f',
+          'dshow',
+          '-thread_queue_size',
+          WIN32_DSHOW_MIC_THREAD_QUEUE_SIZE,
+          '-i',
+          `audio=${mic.deviceLabel}`,
+        )
         break
       case 'darwin':
         micInputArgs.push('-f', 'avfoundation', '-i', `:${mic.index}`)
@@ -3666,11 +3674,11 @@ async function processAndSaveMetadata(session: RecordingSession): Promise<boolea
         const boundaries = (session.takeBoundaries || [])
           .map((boundary) => Math.max(0, boundary + takeBoundaryShiftSeconds))
           .filter(
-          (boundary, index, values) =>
-            boundary >= minimumDuration &&
-            boundary < duration &&
-            (index === 0 || boundary - values[index - 1] >= minimumDuration),
-        )
+            (boundary, index, values) =>
+              boundary >= minimumDuration &&
+              boundary < duration &&
+              (index === 0 || boundary - values[index - 1] >= minimumDuration),
+          )
         if (boundaries.length > 0 && duration - boundaries[boundaries.length - 1] < minimumDuration) boundaries.pop()
         return boundaries
       })(),
@@ -4334,6 +4342,249 @@ export async function importProjectFromPath(sourceProjectPath: string) {
       'Error Loading Project',
       `An error occurred while loading the project: ${(error as Error).message}`,
     )
+    appState.savingWin?.close()
+    if (recorderWindow && !recorderWindow.isDestroyed()) {
+      recorderWindow.show()
+    }
+    return { canceled: true }
+  }
+}
+
+export type RecordingDraftListItem = {
+  folderPath: string
+  metadataPath: string
+  screenVideoPath: string
+  webcamVideoPath?: string
+  audioPath?: string
+  systemAudioPath?: string
+  recordedAt: string
+  sizeBytes: number
+}
+
+type ListRecordingDraftsResult = {
+  success: boolean
+  rootPath?: string
+  drafts?: RecordingDraftListItem[]
+  error?: string
+}
+
+const findDraftFile = (files: string[], suffix: string): string | undefined =>
+  files.find((file) => file.endsWith(suffix))
+
+const findDraftAudioFile = (files: string[]): string | undefined =>
+  files.find((file) => /-audio\.(aac|mp3)$/.test(file))
+
+const findDraftSystemAudioFile = (files: string[]): string | undefined =>
+  files.find((file) => /-system-audio(?:-raw)?\.(aac|mp3|wav)$/.test(file))
+
+const sumDraftFileSizes = async (filePaths: Array<string | undefined>): Promise<number> => {
+  let total = 0
+  for (const filePath of filePaths) {
+    if (!filePath) continue
+    try {
+      total += (await fsPromises.stat(filePath)).size
+    } catch {
+      // A file may have vanished between the directory listing and this stat; skip it.
+    }
+  }
+  return total
+}
+
+/**
+ * Lists recording session folders in the .recordsaas root that were never turned into an
+ * editor session (e.g. the app crashed or was closed mid-recording), so the UI can offer to
+ * recover them. A folder only qualifies as a draft when it still has both its metadata JSON
+ * and screen video - anything less is too incomplete to open in the editor.
+ */
+export async function listRecordingDrafts(): Promise<ListRecordingDraftsResult> {
+  const rootPath = getRecordingRootDir()
+
+  try {
+    let entries: Dirent[]
+    try {
+      entries = await fsPromises.readdir(rootPath, { withFileTypes: true })
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+        return { success: true, rootPath, drafts: [] }
+      }
+      throw error
+    }
+
+    const activeFolders = new Set(
+      [appState.currentRecordingSession, appState.currentEditorSessionFiles]
+        .filter((session): session is RecordingSession => Boolean(session))
+        .map((session) => path.dirname(session.metadataPath)),
+    )
+
+    const draftItems = await Promise.all(
+      entries
+        .filter((entry) => entry.isDirectory())
+        .map(async (entry): Promise<RecordingDraftListItem | null> => {
+          const folderPath = path.join(rootPath, entry.name)
+          if (activeFolders.has(folderPath)) return null
+
+          let files: string[]
+          try {
+            files = await fsPromises.readdir(folderPath)
+          } catch {
+            return null
+          }
+
+          const metadataFile = findDraftFile(files, '.json')
+          const screenFile = findDraftFile(files, '-screen.mp4')
+          if (!metadataFile || !screenFile) return null
+
+          const metadataPath = path.join(folderPath, metadataFile)
+          const screenVideoPath = path.join(folderPath, screenFile)
+
+          let screenStat: Stats
+          try {
+            screenStat = await fsPromises.stat(screenVideoPath)
+          } catch {
+            return null
+          }
+          if (screenStat.size === 0) return null
+
+          const webcamFile = findDraftFile(files, '-webcam.mp4')
+          const audioFile = findDraftAudioFile(files)
+          const systemAudioFile = findDraftSystemAudioFile(files)
+          const webcamVideoPath = webcamFile ? path.join(folderPath, webcamFile) : undefined
+          const audioPath = audioFile ? path.join(folderPath, audioFile) : undefined
+          const systemAudioPath = systemAudioFile ? path.join(folderPath, systemAudioFile) : undefined
+
+          const sizeBytes = await sumDraftFileSizes([
+            screenVideoPath,
+            webcamVideoPath,
+            audioPath,
+            systemAudioPath,
+            metadataPath,
+          ])
+
+          const metadataStat = await fsPromises.stat(metadataPath).catch(() => screenStat)
+          const recordedAt = (
+            metadataStat.birthtime.getTime() > 0 ? metadataStat.birthtime : metadataStat.mtime
+          ).toISOString()
+
+          return {
+            folderPath,
+            metadataPath,
+            screenVideoPath,
+            webcamVideoPath,
+            audioPath,
+            systemAudioPath,
+            recordedAt,
+            sizeBytes,
+          }
+        }),
+    )
+
+    const drafts = draftItems
+      .filter((item): item is RecordingDraftListItem => Boolean(item))
+      .sort((a, b) => new Date(b.recordedAt).getTime() - new Date(a.recordedAt).getTime())
+
+    return { success: true, rootPath, drafts }
+  } catch (error) {
+    log.error('[RecordingManager] Error listing recording drafts:', error)
+    return { success: false, rootPath, error: error instanceof Error ? error.message : 'Unknown list error' }
+  }
+}
+
+/**
+ * Opens a recording draft folder (an unfinished session found by listRecordingDrafts) directly
+ * in the editor, without copying its files - unlike importProjectFromPath, these files are
+ * already the user's originals sitting in the RecordSaaS recording root, not a foreign project
+ * to stage a copy of. Validation failures are reported but never delete the draft's files: they
+ * are the user's only copy of that recording, not a temporary copy this function made itself.
+ */
+export async function openRecordingDraft(draftFolderPath: string) {
+  log.info('[RecordingManager] Received open recording draft request.')
+  const recorderWindow = appState.recorderWin
+  if (!recorderWindow) return { canceled: true }
+
+  if (typeof draftFolderPath !== 'string' || draftFolderPath.trim().length === 0) {
+    dialog.showErrorBox('Invalid Draft', 'Please select a valid recording draft folder.')
+    return { canceled: true }
+  }
+
+  const rootPath = path.resolve(getRecordingRootDir())
+  const resolvedFolderPath = path.resolve(draftFolderPath)
+  if (path.dirname(resolvedFolderPath) !== rootPath) {
+    dialog.showErrorBox('Invalid Draft', 'The selected draft is outside the RecordSaaS recording folder.')
+    return { canceled: true }
+  }
+
+  let files: string[]
+  try {
+    files = await fsPromises.readdir(resolvedFolderPath)
+  } catch (error) {
+    dialog.showErrorBox('Draft Not Found', `Could not read the draft folder: ${(error as Error).message}`)
+    return { canceled: true }
+  }
+
+  const metadataFile = findDraftFile(files, '.json')
+  const screenFile = findDraftFile(files, '-screen.mp4')
+  if (!metadataFile || !screenFile) {
+    dialog.showErrorBox('Incomplete Draft', 'This draft is missing its metadata file or screen recording.')
+    return { canceled: true }
+  }
+
+  const metadataPath = path.join(resolvedFolderPath, metadataFile)
+  const screenVideoPath = path.join(resolvedFolderPath, screenFile)
+  const webcamFile = findDraftFile(files, '-webcam.mp4')
+  const audioFile = findDraftAudioFile(files)
+  const systemAudioFile = findDraftSystemAudioFile(files)
+
+  recorderWindow.hide()
+  createSavingWindow()
+
+  try {
+    let geometry: RecordingGeometry = { x: 0, y: 0, width: 0, height: 0 }
+    try {
+      const rawMetadata = await fsPromises.readFile(metadataPath, 'utf-8')
+      const parsedMetadata = JSON.parse(rawMetadata) as { geometry?: RecordingGeometry }
+      if (parsedMetadata.geometry) geometry = parsedMetadata.geometry
+    } catch (error) {
+      log.warn(
+        `[RecordingManager] Could not read draft metadata geometry; using a placeholder: ${(error as Error).message}`,
+      )
+    }
+
+    const session: RecordingSession = {
+      screenVideoPath,
+      metadataPath,
+      webcamVideoPath: webcamFile ? path.join(resolvedFolderPath, webcamFile) : undefined,
+      audioPath: audioFile ? path.join(resolvedFolderPath, audioFile) : undefined,
+      systemAudioPath: systemAudioFile ? path.join(resolvedFolderPath, systemAudioFile) : undefined,
+      recordingGeometry: geometry,
+      scaleFactor: 1,
+    }
+
+    const isValid = await validateRecordingFiles(session)
+    if (!isValid) {
+      appState.savingWin?.close()
+      recorderWindow.show()
+      return { canceled: true }
+    }
+
+    await new Promise((resolve) => setTimeout(resolve, 500))
+    appState.savingWin?.close()
+
+    createEditorWindow(
+      session.screenVideoPath,
+      session.metadataPath,
+      session.recordingGeometry,
+      session.webcamVideoPath,
+      session.audioPath,
+      session.systemAudioPath,
+      undefined,
+      session.scaleFactor,
+    )
+
+    recorderWindow.close()
+    return { canceled: false, filePath: session.screenVideoPath }
+  } catch (error) {
+    log.error('[RecordingManager] Error opening recording draft:', error)
+    dialog.showErrorBox('Error Opening Draft', `An error occurred while opening the draft: ${(error as Error).message}`)
     appState.savingWin?.close()
     if (recorderWindow && !recorderWindow.isDestroyed()) {
       recorderWindow.show()
