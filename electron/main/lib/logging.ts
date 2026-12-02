@@ -9,8 +9,8 @@ import path from 'node:path'
 export const DIAGNOSTIC_BUILD_ID = 'gpu-adapter-mismatch-2026-08-25-r1'
 
 export function getLogsDirectory() {
-  const executableDirectory = app.isPackaged ? path.dirname(process.execPath) : process.cwd()
-  const logsDirectory = path.join(executableDirectory, 'logs')
+  // Deep-link launches may inherit a protected working directory, such as System32.
+  const logsDirectory = app.getPath('logs')
   fs.mkdirSync(logsDirectory, { recursive: true })
   return logsDirectory
 }
