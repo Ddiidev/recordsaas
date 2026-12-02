@@ -1,6 +1,15 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { contextBridge, ipcRenderer, IpcRendererEvent } from 'electron'
 import type { ScreenEncoderStatus } from '../src/types/screen-encoder'
+import type {
+  McpAudioSilenceDetectionRequest,
+  McpAudioSilenceDetectionResult,
+  McpEditorRequest,
+  McpEditorResponse,
+  McpImportedAsset,
+  McpServerStatus,
+  McpSettings,
+} from '../src/types/mcp'
 
 // Define the type for the callback value
 type RecordingResult = {
@@ -33,6 +42,7 @@ type ProjectPayload = {
   audioPath?: string
   systemAudioPath?: string
   originalProjectPath?: string
+  mcpRequestId?: string
 }
 
 let latestProjectPayload: ProjectPayload | null = null
@@ -120,6 +130,7 @@ type SaveProjectOptions = {
   thumbnailSourcePath?: string | null
   thumbnailTimeSeconds?: number | null
   confirmReplaceExisting?: boolean
+  allowPrompt?: boolean
 }
 type SaveProjectResult = {
   success: boolean
@@ -480,6 +491,31 @@ export const electronAPI = {
     ipcRenderer.invoke('presets:save', presets),
   getSetting: <T = any>(key: string): Promise<T> => ipcRenderer.invoke('settings:get', key),
   setSetting: (key: string, value: unknown): void => ipcRenderer.send('settings:set', key, value),
+  getMcpServerStatus: (): Promise<McpServerStatus> => ipcRenderer.invoke('mcp:get-status'),
+  setMcpSettings: (settings: Partial<McpSettings>): Promise<McpServerStatus> => ipcRenderer.invoke('mcp:set-settings', settings),
+  onMcpStatusChanged: (callback: (status: McpServerStatus) => void) => {
+    const listener = (_event: IpcRendererEvent, status: McpServerStatus) => callback(status)
+    ipcRenderer.on('mcp:status-changed', listener)
+    return () => { ipcRenderer.removeListener('mcp:status-changed', listener) }
+  },
+  onMcpRequest: (callback: (request: McpEditorRequest) => void) => {
+    const listener = (_event: IpcRendererEvent, request: McpEditorRequest) => callback(request)
+    ipcRenderer.on('mcp:renderer-request', listener)
+    return () => { ipcRenderer.removeListener('mcp:renderer-request', listener) }
+  },
+  sendMcpResponse: (response: McpEditorResponse): void => ipcRenderer.send('mcp:renderer-response', response),
+  importMcpMediaAsset: (kind: McpImportedAsset['kind'], filePath: string, prepareForTake?: boolean): Promise<McpImportedAsset> =>
+    ipcRenderer.invoke('mcp:import-media', { kind, filePath, prepareForTake }),
+  detectMcpAudioSilences: (
+    input: McpAudioSilenceDetectionRequest,
+  ): Promise<McpAudioSilenceDetectionResult> => ipcRenderer.invoke('mcp:detect-audio-silences', input),
+  importMcpProject: (filePath: string): Promise<{ success: boolean; filePath: string }> =>
+    ipcRenderer.invoke('mcp:import-project', filePath),
+  importMcpVideo: (filePath: string): Promise<{ success: boolean; filePath: string }> =>
+    ipcRenderer.invoke('mcp:import-video', filePath),
+  reportMcpJobUpdate: (update: { jobId: string; progress?: number; result?: unknown; error?: string }): void =>
+    ipcRenderer.send('mcp:job-update', update),
+  reportMcpProjectLoad: (id: string, error?: string): void => ipcRenderer.send('mcp:project-load-complete', { id, error }),
   getPath: (name: 'home' | 'userData' | 'desktop' | 'documents'): Promise<string> =>
     ipcRenderer.invoke('app:getPath', name),
   getCursorThemes: (): Promise<string[]> => ipcRenderer.invoke('desktop:get-cursor-themes'),

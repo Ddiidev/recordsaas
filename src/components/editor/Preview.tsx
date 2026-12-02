@@ -436,7 +436,6 @@ export const Preview = memo(
     const lastRenderedMainVideoFrameCountRef = useRef<number | null>(null)
     const takePlaybackFrameRef = useRef<number | null>(null)
     const [playbackUiTime, setPlaybackUiTime] = useState(0)
-    const [controlBarWidth, setControlBarWidth] = useState(0)
     const [previewStageSize, setPreviewStageSize] = useState({ width: 0, height: 0 })
     const hasSeparateAudioTracks = !!audioUrl || !!systemAudioUrl || !!mediaAudioClip?.url
     const shouldLimitPreviewAudio = (!isMuted && volume > 1) || (!systemAudioMuted && systemAudioVolume > 1)
@@ -850,23 +849,6 @@ export const Preview = memo(
     }, [])
 
     useEffect(() => {
-      const canvas = canvasRef.current
-      if (!canvas) return
-      const resizeObserver = new ResizeObserver((entries) => {
-        if (entries[0]) {
-          const newWidth = entries[0].contentRect.width
-          if (newWidth > 0) {
-            setControlBarWidth(newWidth)
-          }
-        }
-      })
-      resizeObserver.observe(canvas)
-      return () => {
-        resizeObserver.disconnect()
-      }
-    }, [previewRaster.cssWidth, previewRaster.cssHeight])
-
-    useEffect(() => {
       let cancelled = false
 
       const loadImages = async () => {
@@ -875,6 +857,7 @@ export const Preview = memo(
             (imageUrl) =>
               new Promise<[string, HTMLImageElement] | null>((resolve) => {
                 const image = new Image()
+                image.crossOrigin = 'anonymous'
                 image.onload = () => resolve([imageUrl, image])
                 image.onerror = () => resolve(null)
                 image.src = imageUrl.startsWith('blob:') ? imageUrl : toMediaUrl(imageUrl) || ''
@@ -1772,6 +1755,7 @@ export const Preview = memo(
           {videoUrl ? (
             <canvas
               ref={canvasRef}
+              data-mcp-preview="true"
               width={previewRaster.width}
               height={previewRaster.height}
               style={{
@@ -1823,6 +1807,7 @@ export const Preview = memo(
         {isEditingImageAsset ? (
           <img
             ref={assetImageRef}
+            crossOrigin="anonymous"
             src={videoUrl || undefined}
             alt=""
             onLoad={(event) =>
@@ -1833,6 +1818,7 @@ export const Preview = memo(
         ) : (
           <video
             ref={videoRef}
+            id="mcp-preview-source"
             crossOrigin="anonymous"
             src={videoUrl || undefined}
             onTimeUpdate={handleTimeUpdate}
@@ -1879,6 +1865,7 @@ export const Preview = memo(
         {webcamVideoUrl && (
           <video
             ref={webcamVideoRef}
+            crossOrigin="anonymous"
             src={webcamVideoUrl}
             muted
             playsInline
@@ -1920,6 +1907,7 @@ export const Preview = memo(
           monitor.kind === 'image' ? (
             <img
               key={sourceKey}
+              crossOrigin="anonymous"
               ref={(element) => {
                 if (element) floatingMonitorImageRefs.current.set(sourceKey, element)
                 else floatingMonitorImageRefs.current.delete(sourceKey)
@@ -1931,6 +1919,7 @@ export const Preview = memo(
           ) : (
             <video
               key={sourceKey}
+              crossOrigin="anonymous"
               ref={(element) => {
                 if (element) floatingMonitorVideoRefs.current.set(sourceKey, element)
                 else floatingMonitorVideoRefs.current.delete(sourceKey)
@@ -1969,8 +1958,8 @@ export const Preview = memo(
             <div
               className="mx-auto flex max-w-full items-center gap-2 rounded-lg border border-border/40 bg-card/95 px-3 py-2 shadow-md backdrop-blur-xl"
               style={{
-                width: isPreviewFullScreen ? 'auto' : controlBarWidth,
-                minWidth: isPreviewFullScreen ? 'auto' : 420,
+                width: isPreviewFullScreen ? 'auto' : '100%',
+                minWidth: 0,
               }}
             >
               <Button

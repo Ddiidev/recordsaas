@@ -81,7 +81,7 @@ export const useExportProcess = () => {
   }, [])
 
   // Handler to initiate the export process
-  const handleStartExport = useCallback(async (settings: ExportSettings, outputPath: string) => {
+  const handleStartExport = useCallback(async (settings: ExportSettings, outputPath: string, interactive = true) => {
     const fullState = useEditorStore.getState()
     const plainState = {
       platform: fullState.platform,
@@ -146,7 +146,7 @@ export const useExportProcess = () => {
       const insufficient = parseInsufficientCreditsError(message)
 
       if (insufficient) {
-        const shouldOpenAccount = window.confirm(
+        const shouldOpenAccount = interactive && window.confirm(
           `Insufficient credits. Required: ${insufficient.requiredCredits}, available: ${insufficient.availableCredits}. Open account page now?`,
         )
 

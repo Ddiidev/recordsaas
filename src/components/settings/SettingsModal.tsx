@@ -18,6 +18,7 @@ import { ShortcutsTab } from './ShortcutsTab'
 import { AccountTab } from './AccountTab'
 import { RecordingProfilesTab } from './RecordingProfilesTab'
 import { PerformanceTab } from './PerformanceTab'
+import { McpTab } from './McpTab'
 
 interface SettingsModalProps {
   isOpen: boolean
@@ -30,7 +31,7 @@ interface SettingsModalProps {
   onRecordingProfileAnalyzeRequestHandled?: () => void
 }
 
-export type SettingsTab = 'general' | 'recording' | 'performance' | 'shortcuts' | 'account' | 'about'
+export type SettingsTab = 'general' | 'recording' | 'performance' | 'shortcuts' | 'account' | 'mcp' | 'about'
 
 const TABS: Array<{ id: SettingsTab; label: string; icon: IconComponent; solid?: IconComponent }> = [
   { id: 'general', label: 'General', icon: Settings },
@@ -38,6 +39,7 @@ const TABS: Array<{ id: SettingsTab; label: string; icon: IconComponent; solid?:
   { id: 'performance', label: 'Performance', icon: AdjustmentsHorizontal },
   { id: 'shortcuts', label: 'Shortcuts', icon: Keyboard },
   { id: 'account', label: 'Account', icon: UserCircle },
+  { id: 'mcp', label: 'MCP', icon: Settings },
   { id: 'about', label: 'About', icon: InfoCircle, solid: InfoCircleSolid },
 ]
 
@@ -80,6 +82,8 @@ export function SettingsModal({
         return <ShortcutsTab />
       case 'account':
         return <AccountTab />
+      case 'mcp':
+        return <McpTab />
       case 'about':
         return <AboutTab />
       default:

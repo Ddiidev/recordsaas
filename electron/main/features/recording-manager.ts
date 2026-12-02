@@ -1992,7 +1992,7 @@ function resolveImportedLaneId(
  * @param session - The recording session containing file paths to validate.
  * @returns A promise that resolves to true if files are valid, false otherwise.
  */
-async function validateRecordingFiles(session: RecordingSession): Promise<boolean> {
+async function validateRecordingFiles(session: RecordingSession, showError = true): Promise<boolean> {
   log.info('[Validation] Validating recorded files...')
   const filesToValidate = [session.screenVideoPath]
   if (session.webcamVideoPath) {
@@ -2014,7 +2014,7 @@ async function validateRecordingFiles(session: RecordingSession): Promise<boolea
       if (stats.size === 0) {
         const errorMessage = `The recording produced an empty video file (${path.basename(filePath)}). This could be due to incorrect permissions, lack of disk space, or a hardware issue.`
         log.error(`[Validation] ${errorMessage}`)
-        dialog.showErrorBox('Recording Validation Failed', errorMessage)
+        if (showError) dialog.showErrorBox('Recording Validation Failed', errorMessage)
         return false
       }
 
@@ -2027,18 +2027,18 @@ async function validateRecordingFiles(session: RecordingSession): Promise<boolea
         const detail = (probe.stderr || probe.error?.message || `FFmpeg exited with ${probe.status}`).trim()
         const errorMessage = `The recorded file is structurally invalid: ${path.basename(filePath)}.`
         log.error(`[Validation] ${errorMessage} ${detail}`)
-        dialog.showErrorBox('Recording Validation Failed', errorMessage)
+        if (showError) dialog.showErrorBox('Recording Validation Failed', errorMessage)
         return false
       }
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
         const errorMessage = `The recording process failed to create the video file: ${path.basename(filePath)}.`
         log.error(`[Validation] ${errorMessage}`)
-        dialog.showErrorBox('Recording Validation Failed', errorMessage)
+        if (showError) dialog.showErrorBox('Recording Validation Failed', errorMessage)
       } else {
         const errorMessage = `Could not access the recorded file (${path.basename(filePath)}). Error: ${(error as Error).message}`
         log.error(`[Validation] ${errorMessage}`, error)
-        dialog.showErrorBox('File Error', errorMessage)
+        if (showError) dialog.showErrorBox('File Error', errorMessage)
       }
       return false
     }
@@ -3881,7 +3881,7 @@ export async function loadVideoFromFile() {
     if (!isValid) {
       await cleanupEditorFiles(session)
       appState.savingWin?.close()
-      recorderWindow.show()
+      recorderWindow?.show()
       return { canceled: true }
     }
 
@@ -3904,9 +3904,63 @@ export async function loadVideoFromFile() {
     dialog.showErrorBox('Error Loading Video', `An error occurred while loading the video: ${(error as Error).message}`)
     appState.savingWin?.close()
     if (recorderWindow && !recorderWindow.isDestroyed()) {
-      recorderWindow.show()
+      recorderWindow?.show()
     }
     return { canceled: true }
+  }
+}
+
+export async function openVideoPathInEditor(
+  sourceVideoPath: string,
+  onProjectOpened: (payload: { videoPath: string; metadataPath: string; recordingGeometry: RecordingGeometry; scaleFactor: number }) => Promise<void>,
+) {
+  if (typeof sourceVideoPath !== 'string' || !sourceVideoPath.trim()) throw new Error('A local video path is required.')
+
+  const normalizedSourcePath = normalizeMediaPath(sourceVideoPath) || sourceVideoPath
+  const extension = path.extname(normalizedSourcePath).toLowerCase()
+  if (!['.mp4', '.mov', '.webm', '.mkv'].includes(extension)) {
+    throw new Error('Supported local video formats are mp4, mov, webm and mkv.')
+  }
+  const sourceStats = await fsPromises.stat(normalizedSourcePath).catch(() => null)
+  if (!sourceStats?.isFile()) throw new Error(`Video file does not exist: ${normalizedSourcePath}`)
+
+  const probe = spawnSync(
+    FFMPEG_PATH,
+    ['-hide_banner', '-loglevel', 'error', '-i', normalizedSourcePath, '-map', '0:v:0', '-t', '0.1', '-f', 'null', '-'],
+    { encoding: 'utf-8', timeout: 15000, windowsHide: true },
+  )
+  if (probe.error || probe.status !== 0) {
+    const detail = (probe.stderr || probe.error?.message || `FFmpeg exited with ${probe.status}`).trim()
+    throw new Error(`Could not read the selected video: ${detail}`)
+  }
+
+  const recordingDir = await createRecordingSessionDir()
+  const baseName = `RecordSaaS-recording-${Date.now()}`
+  const screenVideoPath = path.join(recordingDir, `${baseName}-screen${extension}`)
+  const metadataPath = path.join(recordingDir, `${baseName}.json`)
+  const session: RecordingSession = {
+    screenVideoPath,
+    metadataPath,
+    recordingGeometry: { x: 0, y: 0, width: 0, height: 0 },
+    scaleFactor: 1,
+  }
+
+  try {
+    await fsPromises.copyFile(normalizedSourcePath, screenVideoPath)
+    await fsPromises.writeFile(metadataPath, JSON.stringify({ platform: process.platform, events: [], cursorImages: {}, syncOffset: 0 }), 'utf-8')
+    const previousSession = appState.currentEditorSessionFiles
+    appState.currentEditorSessionFiles = session
+    try {
+      await onProjectOpened({ videoPath: screenVideoPath, metadataPath, recordingGeometry: session.recordingGeometry, scaleFactor: session.scaleFactor })
+    } catch (error) {
+      appState.currentEditorSessionFiles = previousSession
+      throw error
+    }
+    if (previousSession) await cleanupEditorFiles(previousSession)
+    return { canceled: false, filePath: normalizedSourcePath }
+  } catch (error) {
+    await cleanupEditorFiles(session)
+    throw error
   }
 }
 
@@ -3929,25 +3983,46 @@ export async function importProjectFromFile() {
   return importProjectFromPath(filePaths[0])
 }
 
-export async function importProjectFromPath(sourceProjectPath: string) {
+export async function importProjectFromPath(
+  sourceProjectPath: string,
+  options: {
+    targetEditor?: boolean
+    mcpRequestId?: string
+    onProjectOpened?: (payload: {
+      videoPath: string
+      metadataPath: string
+      webcamVideoPath?: string
+      audioPath?: string
+      systemAudioPath?: string
+      originalProjectPath?: string
+      mediaAudioPath?: string
+      recordingGeometry: RecordingGeometry
+      scaleFactor: number
+      mcpRequestId?: string
+    }) => Promise<void>
+  } = {},
+) {
   log.info('[RecordingManager] Received import project path request.')
   const recorderWindow = appState.recorderWin
-  if (!recorderWindow) return { canceled: true }
+  const targetEditor = options.targetEditor && appState.editorWin && !appState.editorWin.isDestroyed()
+    ? appState.editorWin
+    : null
+  if (!recorderWindow && !targetEditor && !options.onProjectOpened) return { canceled: true }
 
   if (typeof sourceProjectPath !== 'string' || sourceProjectPath.trim().length === 0) {
-    dialog.showErrorBox('Invalid Project File', 'Please select a valid .rsproj file.')
+    if (!options.onProjectOpened) dialog.showErrorBox('Invalid Project File', 'Please select a valid .rsproj file.')
     return { canceled: true }
   }
 
   const normalizedSourceProjectPath = normalizeMediaPath(sourceProjectPath) || sourceProjectPath
   if (path.extname(normalizedSourceProjectPath).toLowerCase() !== '.rsproj') {
-    dialog.showErrorBox('Invalid Project File', 'Please select a valid .rsproj file.')
+    if (!options.onProjectOpened) dialog.showErrorBox('Invalid Project File', 'Please select a valid .rsproj file.')
     return { canceled: true }
   }
   log.info(`[RecordingManager] User selected project file: ${normalizedSourceProjectPath}`)
   const sourceProjectDir = path.dirname(normalizedSourceProjectPath)
 
-  recorderWindow.hide()
+  recorderWindow?.hide()
   createSavingWindow()
 
   try {
@@ -4311,41 +4386,82 @@ export async function importProjectFromPath(sourceProjectPath: string) {
       originalProjectPath: sourceProjectDir,
     }
 
-    const isValid = await validateRecordingFiles(session)
+    const isValid = await validateRecordingFiles(session, !options.onProjectOpened)
     if (!isValid) {
       await cleanupEditorFiles(session)
       appState.savingWin?.close()
-      recorderWindow.show()
+      recorderWindow?.show()
+      if (options.onProjectOpened) throw new Error('The imported project contains invalid or incomplete media files.')
       return { canceled: true }
     }
 
     await new Promise((resolve) => setTimeout(resolve, 500))
     appState.savingWin?.close()
 
-    createEditorWindow(
-      session.screenVideoPath,
-      session.metadataPath,
-      session.recordingGeometry,
-      session.webcamVideoPath,
-      session.audioPath,
-      session.systemAudioPath,
-      session.mediaAudioPath,
-      session.scaleFactor,
-      sourceProjectDir, // Pass the original directory path
-    )
-
-    recorderWindow.close()
+    if (targetEditor) {
+      if (!options.onProjectOpened) throw new Error('The active editor cannot receive the imported project.')
+      const previousSession = appState.currentEditorSessionFiles
+      appState.currentEditorSessionFiles = session
+      try {
+        await options.onProjectOpened({
+          videoPath: session.screenVideoPath,
+          metadataPath: session.metadataPath,
+          webcamVideoPath: session.webcamVideoPath,
+          audioPath: session.audioPath,
+          systemAudioPath: session.systemAudioPath,
+          originalProjectPath: sourceProjectDir,
+          mediaAudioPath: session.mediaAudioPath,
+          recordingGeometry: session.recordingGeometry,
+          scaleFactor: session.scaleFactor,
+        })
+      } catch (error) {
+        appState.currentEditorSessionFiles = previousSession
+        await cleanupEditorFiles(session)
+        throw error
+      }
+      if (previousSession) await cleanupEditorFiles(previousSession)
+    } else if (options.onProjectOpened) {
+      await options.onProjectOpened({
+        videoPath: session.screenVideoPath,
+        metadataPath: session.metadataPath,
+        webcamVideoPath: session.webcamVideoPath,
+        audioPath: session.audioPath,
+        systemAudioPath: session.systemAudioPath,
+        originalProjectPath: sourceProjectDir,
+        mediaAudioPath: session.mediaAudioPath,
+        recordingGeometry: session.recordingGeometry,
+        scaleFactor: session.scaleFactor,
+        mcpRequestId: options.mcpRequestId,
+      })
+      recorderWindow?.close()
+    } else {
+      createEditorWindow(
+        session.screenVideoPath,
+        session.metadataPath,
+        session.recordingGeometry,
+        session.webcamVideoPath,
+        session.audioPath,
+        session.systemAudioPath,
+        session.mediaAudioPath,
+        session.scaleFactor,
+        sourceProjectDir, // Pass the original directory path
+      )
+      recorderWindow?.close()
+    }
     return { canceled: false, filePath: session.screenVideoPath }
   } catch (error) {
     log.error('[RecordingManager] Error loading project from file:', error)
-    dialog.showErrorBox(
-      'Error Loading Project',
-      `An error occurred while loading the project: ${(error as Error).message}`,
-    )
+    if (!options.onProjectOpened) {
+      dialog.showErrorBox(
+        'Error Loading Project',
+        `An error occurred while loading the project: ${(error as Error).message}`,
+      )
+    }
     appState.savingWin?.close()
     if (recorderWindow && !recorderWindow.isDestroyed()) {
       recorderWindow.show()
     }
+    if (options.onProjectOpened) throw error
     return { canceled: true }
   }
 }

@@ -455,7 +455,7 @@ export const createTimelineSlice: Slice<TimelineState, TimelineActions> = (set, 
     const { currentTime, duration } = get()
     if (duration === 0) return
 
-    const startTime = currentTime
+    const startTime = regionData?.startTime ?? currentTime
     const nextRegionStart = nextContentRootRegionStart(get().cutRegions, get().changeSoundRegions, startTime)
     const defaultDuration = defaultContentRootDuration(duration, startTime, nextRegionStart)
 

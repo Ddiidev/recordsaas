@@ -2,6 +2,7 @@ import { IpcMainEvent, IpcMainInvokeEvent, dialog } from 'electron'
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import fs from 'node:fs/promises'
 import path from 'node:path'
+import { randomUUID } from 'node:crypto'
 import log from 'electron-log/main'
 import { appState } from '../../state'
 import { ensureDirectoryExists, getFFmpegPath } from '../../lib/utils'
@@ -26,13 +27,50 @@ const canceledTakePreparations = new Set<string>()
 
 type VideoProbe = { duration: number; fps: number; hasAudioTrack: boolean }
 
+export async function importMcpMediaAsset(kind: 'audio' | 'image' | 'video', sourcePath: string, prepareForTake = false) {
+  if (!path.isAbsolute(sourcePath.trim())) throw new Error('Media imports require an absolute local path.')
+  const resolvedPath = path.resolve(sourcePath.trim())
+  const extensions = kind === 'audio' ? AUDIO_EXTENSIONS : kind === 'image' ? IMAGE_EXTENSIONS : VIDEO_EXTENSIONS
+  const extension = path.extname(resolvedPath).slice(1).toLowerCase()
+  if (!extensions.includes(extension)) {
+    throw new Error(`Unsupported ${kind} file extension: .${extension || '(none)'}.`)
+  }
+  const sourceStat = await fs.stat(resolvedPath)
+  if (!sourceStat.isFile()) throw new Error(`Media path is not a file: ${resolvedPath}`)
+
+  if (kind === 'video' && prepareForTake) {
+    const prepared = await handlePrepareTakeVideo(undefined, { assetPath: resolvedPath, requestId: randomUUID() })
+    if (prepared.canceled || !prepared.asset) throw new Error('Take video preparation failed or was cancelled.')
+    return { kind, ...prepared.asset }
+  }
+
+  const videoProbe = kind !== 'image' ? await probeVideo(resolvedPath, kind === 'video') : undefined
+  const runtimeMediaDir = getRuntimeMediaDir()
+  await ensureDirectoryExists(runtimeMediaDir)
+  const parsed = path.parse(resolvedPath)
+  const name = path.basename(resolvedPath)
+  const targetPath = path.join(runtimeMediaDir, `${sanitizeFileName(parsed.name || 'media')}-${randomUUID()}${parsed.ext.toLowerCase()}`)
+  await fs.copyFile(resolvedPath, targetPath)
+
+  // Assets may remain referenced by undo history or another monitor timeline.
+  return {
+    kind,
+    path: targetPath,
+    name,
+    duration: videoProbe?.duration,
+    hasAudioTrack: videoProbe?.hasAudioTrack,
+    isSeekableProxy: false,
+    originalPath: resolvedPath,
+  }
+}
+
 const parseClock = (value: string): number => {
   const match = value.match(/(\d+):(\d+):(\d+(?:\.\d+)?)/)
   if (!match) return 0
   return Number(match[1]) * 3600 + Number(match[2]) * 60 + Number(match[3])
 }
 
-const probeVideo = (assetPath: string): Promise<VideoProbe> =>
+const probeVideo = (assetPath: string, requireVideo = true): Promise<VideoProbe> =>
   new Promise((resolve, reject) => {
     const process = spawn(getFFmpegPath(), ['-hide_banner', '-i', assetPath], { windowsHide: true })
     let stderr = ''
@@ -45,8 +83,8 @@ const probeVideo = (assetPath: string): Promise<VideoProbe> =>
       const videoLine = stderr.split(/\r?\n/).find((line) => /Stream #.*Video:/.test(line))
       const fps = Number(videoLine?.match(/(\d+(?:\.\d+)?)\s*fps/)?.[1] || 30)
       const hasAudioTrack = /Stream #.*Audio:/.test(stderr)
-      if (!videoLine || duration <= 0) {
-        reject(new Error('FFmpeg could not read the selected video metadata.'))
+      if (!(requireVideo ? videoLine : hasAudioTrack) || duration <= 0) {
+        reject(new Error(`FFmpeg could not read the selected ${requireVideo ? 'video' : 'audio'} metadata.`))
         return
       }
       resolve({ duration, fps: Math.max(1, Math.min(60, fps)), hasAudioTrack })
@@ -125,7 +163,7 @@ export async function handleImportMediaVideo(_event: IpcMainInvokeEvent): Promis
 }
 
 export async function handlePrepareTakeVideo(
-  event: IpcMainInvokeEvent,
+  event: Pick<IpcMainInvokeEvent, 'sender'> | undefined,
   payload: { assetPath?: string; requestId?: string },
 ): Promise<MediaImportResult> {
   const assetPath = typeof payload?.assetPath === 'string' ? payload.assetPath : ''
@@ -135,7 +173,7 @@ export async function handlePrepareTakeVideo(
   let proxyPath = ''
   try {
     const probe = await probeVideo(assetPath)
-    event.sender.send('media:prepare-take-video-progress', {
+    event?.sender.send('media:prepare-take-video-progress', {
       requestId,
       progress: 0,
       stage: 'Preparing seekable proxy',
@@ -191,7 +229,7 @@ export async function handlePrepareTakeVideo(
         const latest = matches[matches.length - 1]
         if (latest) {
           const seconds = Number(latest[1]) / 1_000_000
-          event.sender.send('media:prepare-take-video-progress', {
+          event?.sender.send('media:prepare-take-video-progress', {
             requestId,
             progress: Math.max(0, Math.min(100, (seconds / probe.duration) * 100)),
             stage: 'Preparing seekable proxy',
@@ -207,7 +245,7 @@ export async function handlePrepareTakeVideo(
     })
 
     canceledTakePreparations.delete(requestId)
-    event.sender.send('media:prepare-take-video-progress', { requestId, progress: 100, stage: 'Ready' })
+    event?.sender.send('media:prepare-take-video-progress', { requestId, progress: 100, stage: 'Ready' })
     return {
       canceled: false,
       asset: {

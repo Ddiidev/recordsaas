@@ -85,6 +85,7 @@ type SaveProjectPayload = {
   thumbnailSourcePath?: string | null
   thumbnailTimeSeconds?: number | null
   confirmReplaceExisting?: boolean
+  allowPrompt?: boolean
 }
 
 const resolveFilePath = (filePath: string): string => normalizeMediaPath(filePath) || filePath
@@ -475,6 +476,9 @@ export async function handleSaveProject(
     const targetFolder = path.resolve(resolveFilePath(payload.targetFolder))
 
     if (confirmReplaceExisting && (await pathExists(targetFolder))) {
+      if (payload.allowPrompt === false) {
+        return { success: false, error: 'A project with this name already exists. Choose a different name or open that project before updating it.' }
+      }
       if (!isInsideRecordSaaSRoot(targetFolder)) {
         return { success: false, error: 'Cannot replace a project folder outside the RecordSaaS root.' }
       }

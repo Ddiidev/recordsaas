@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, useCallback } from 'react'
-import { useEditorStore } from '../store/editorStore'
+import { clearEditorHistory, useEditorStore } from '../store/editorStore'
 import { Preview } from '../components/editor/Preview'
 import { SidePanel } from '../components/editor/SidePanel'
 import { Timeline } from '../components/editor/Timeline'
@@ -22,6 +22,8 @@ import { useShallow } from 'zustand/react/shallow'
 import { getMediaPathBasename, normalizeMediaPath } from '../lib/media-url'
 import type { FloatingMonitor, FrameStyles } from '../types'
 import { positionTakes } from '../lib/takes'
+import { dispatchMcpEditorRequest } from '../lib/mcp/dispatcher'
+import type { McpEditorRequest } from '../types/mcp'
 
 const generateDefaultProjectName = () => {
   const now = new Date()
@@ -151,6 +153,8 @@ export function EditorPage() {
   const videoRef = useRef<HTMLVideoElement>(null)
   const readyForProjectSentRef = useRef(false)
   const lastProjectPayloadKeyRef = useRef<string | null>(null)
+  const pendingProjectLoadRef = useRef<{ key: string; promise: Promise<void> } | null>(null)
+  const activeMcpExportJobRef = useRef<string | null>(null)
   const [isPresetModalOpen, setPresetModalOpen] = useState(false)
   const [isSettingsModalOpen, setSettingsModalOpen] = useState(false)
   const [updateInfo, setUpdateInfo] = useState<{ version: string; url: string } | null>(null)
@@ -182,7 +186,7 @@ export function EditorPage() {
   }, [isProjectNamePopupOpen, projectExportName])
 
   const handleExportProject = useCallback(
-    async (projectName?: string) => {
+    async (projectName?: string, silent = false): Promise<{ success: boolean; filePath?: string; error?: string }> => {
       try {
         setIsExportingProject(true)
         const storeState = useEditorStore.getState()
@@ -224,7 +228,7 @@ export function EditorPage() {
           if (!resolvedProjectFolder.success || !resolvedProjectFolder.targetFolder) {
             setProjectNameError(resolvedProjectFolder.error || 'Invalid project name.')
             setProjectNameValid(false)
-            return
+            return { success: false, error: resolvedProjectFolder.error || 'Invalid project name.' }
           }
 
           targetFolder = resolvedProjectFolder.targetFolder
@@ -291,26 +295,32 @@ export function EditorPage() {
           thumbnailSourcePath: normalizeMediaPath(videoPath) || null,
           thumbnailTimeSeconds: getProjectThumbnailTimeSeconds(projectDuration),
           confirmReplaceExisting: !originalProjectPath,
+          allowPrompt: !silent,
         })
 
         if (saveResult.success) {
           if (!originalProjectPath) {
             useEditorStore.getState().setOriginalProjectPath(targetFolder)
-            window.electronAPI.showItemInFolder(targetFolder)
+            if (!silent) window.electronAPI.showItemInFolder(targetFolder)
           }
           if (storeState.assetTimelineEditing) {
             useEditorStore.getState().finishAssetTimelineEdit()
           }
           setProjectNamePopupOpen(false)
+          return { success: true, filePath: targetFolder }
         } else if (saveResult.canceled) {
-          setProjectNamePopupOpen(!originalProjectPath)
+          if (!silent) setProjectNamePopupOpen(!originalProjectPath)
+          return { success: false, error: 'Project save was cancelled.' }
         } else {
-          alert(`Failed to export project: ${saveResult.error}`)
+          const errorMessage = saveResult.error || 'Project save failed.'
+          if (!silent) alert(`Failed to export project: ${errorMessage}`)
+          return { success: false, error: errorMessage }
         }
       } catch (error: unknown) {
         console.error(error)
         const errorMessage = error instanceof Error ? error.message : 'Unknown error'
-        alert(`Error: ${errorMessage}`)
+        if (!silent) alert(`Error: ${errorMessage}`)
+        return { success: false, error: errorMessage }
       } finally {
         setIsExportingProject(false)
       }
@@ -341,6 +351,49 @@ export function EditorPage() {
 
     await handleExportProject(validation.normalizedName || projectExportName)
   }, [handleExportProject, projectExportName])
+
+  useEffect(() => {
+    const cleanup = window.electronAPI.onMcpRequest((request: McpEditorRequest) => {
+      void dispatchMcpEditorRequest(request, {
+        saveProject: (name) => handleExportProject(name || generateDefaultProjectName(), true),
+        startExport: async (settings, outputPath, jobId) => {
+          if (isExporting || activeMcpExportJobRef.current) throw new Error('An export is already running.')
+          activeMcpExportJobRef.current = jobId
+          void startExport(settings, outputPath, false).catch((error: unknown) => {
+            window.electronAPI.reportMcpJobUpdate({ jobId, error: error instanceof Error ? error.message : String(error) })
+            activeMcpExportJobRef.current = null
+          })
+        },
+        cancelExport: () => {
+          if (!isExporting && !activeMcpExportJobRef.current) throw new Error('No export is running.')
+          cancelExport()
+        },
+      }).then(
+        (response) => window.electronAPI.sendMcpResponse({ id: request.id, ...response }),
+        (error: unknown) => window.electronAPI.sendMcpResponse({
+          id: request.id,
+          error: error instanceof Error ? error.message : String(error),
+        }),
+      )
+    })
+    return cleanup
+  }, [cancelExport, handleExportProject, isExporting, startExport])
+
+  useEffect(() => {
+    const jobId = activeMcpExportJobRef.current
+    if (!jobId) return
+    if (isExporting) {
+      window.electronAPI.reportMcpJobUpdate({ jobId, progress: exportProgress })
+      return
+    }
+    if (!exportResult) return
+    if (exportResult.success) {
+      window.electronAPI.reportMcpJobUpdate({ jobId, result: exportResult })
+    } else {
+      window.electronAPI.reportMcpJobUpdate({ jobId, error: exportResult.error || 'Export failed.' })
+    }
+    activeMcpExportJobRef.current = null
+  }, [exportProgress, exportResult, isExporting])
 
   const handleDeleteSelectedRegion = useCallback(() => {
     const state = useEditorStore.getState()
@@ -496,15 +549,50 @@ export function EditorPage() {
         payload.systemAudioPath,
         payload.originalProjectPath,
       ].join('\0')
-      if (lastProjectPayloadKeyRef.current === payloadKey) {
-        console.info(`[EditorPage] Ignoring duplicate project payload: ${payload.videoPath}`)
-        return
+      try {
+        if (lastProjectPayloadKeyRef.current !== payloadKey) {
+          if (pendingProjectLoadRef.current?.key !== payloadKey) {
+            const previousLoad = pendingProjectLoadRef.current?.promise
+            const promise = (async () => {
+              if (previousLoad) await previousLoad.catch(() => undefined)
+              console.info(`[EditorPage] Received project payload: ${payload.videoPath}`)
+              await initializePresets()
+              await loadProject(payload)
+              if (payload.mcpRequestId) {
+                await new Promise<void>((resolve, reject) => {
+                  const ready = () => {
+                    const state = useEditorStore.getState()
+                    return state.videoPath === payload.videoPath && state.sourceDuration > 0 && state.videoDimensions.width > 0 && state.videoDimensions.height > 0
+                  }
+                  if (ready()) { resolve(); return }
+                  const timeout = window.setTimeout(() => {
+                    unsubscribe()
+                    reject(new Error('The project media did not load within 30 seconds. Check that its video format is supported.'))
+                  }, 30_000)
+                  const unsubscribe = useEditorStore.subscribe(() => {
+                    if (!ready()) return
+                    window.clearTimeout(timeout)
+                    unsubscribe()
+                    resolve()
+                  })
+                })
+              }
+              clearEditorHistory()
+              lastProjectPayloadKeyRef.current = payloadKey
+            })()
+            pendingProjectLoadRef.current = { key: payloadKey, promise }
+          }
+          await pendingProjectLoadRef.current.promise
+        }
+        if (payload.mcpRequestId) window.electronAPI.reportMcpProjectLoad(payload.mcpRequestId)
+      } catch (error) {
+        if (payload.mcpRequestId) {
+          window.electronAPI.reportMcpProjectLoad(payload.mcpRequestId, error instanceof Error ? error.message : String(error))
+        }
+        console.error('[EditorPage] Could not load project payload:', error)
+      } finally {
+        if (pendingProjectLoadRef.current?.key === payloadKey) pendingProjectLoadRef.current = null
       }
-      lastProjectPayloadKeyRef.current = payloadKey
-      console.info(`[EditorPage] Received project payload: ${payload.videoPath}`)
-      await initializePresets()
-      await loadProject(payload)
-      useEditorStore.temporal.getState().clear()
     })
     if (!readyForProjectSentRef.current) {
       readyForProjectSentRef.current = true

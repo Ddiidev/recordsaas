@@ -10,6 +10,7 @@ import { format as formatUrl } from 'node:url'
 import { appState } from '../state'
 import { cleanupOrphanedRecordings } from '../features/recording-manager'
 import { checkForUpdates } from '../features/update-checker'
+import { rejectEditorMcpRequests } from '../features/mcp-manager'
 import { VITE_DEV_SERVER_URL, RENDERER_DIST, PRELOAD_SCRIPT } from '../lib/constants'
 import { createEditorMenu, clearMenu } from '../features/app-menu'
 import { RecordingGeometry } from '../state'
@@ -23,6 +24,7 @@ type ProjectOpenPayload = {
   audioPath?: string
   systemAudioPath?: string
   originalProjectPath?: string
+  mcpRequestId?: string
 }
 
 export function createEditorWindow(
@@ -35,6 +37,7 @@ export function createEditorWindow(
   mediaAudioPath?: string,
   scaleFactor: number = 1,
   originalProjectPath?: string,
+  mcpRequestId?: string,
 ) {
   const bounds = store.get('windowBounds', { width: 1280, height: 800 }) as {
     x?: number
@@ -63,6 +66,7 @@ export function createEditorWindow(
     audioPath,
     systemAudioPath,
     originalProjectPath: appState.currentEditorSessionFiles.originalProjectPath,
+    mcpRequestId,
   }
 
   const isWindows = process.platform === 'win32'
@@ -181,6 +185,7 @@ export function createEditorWindow(
   // }
 
   appState.editorWin.on('closed', () => {
+    rejectEditorMcpRequests()
     ipcMain.removeListener('editor:ready-for-project', handleEditorReadyForProject)
     // Clear the application menu when the editor window is closed
     clearMenu()

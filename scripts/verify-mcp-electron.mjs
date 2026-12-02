@@ -1,0 +1,475 @@
+import assert from 'node:assert/strict'
+import fs from 'node:fs/promises'
+import fsSync from 'node:fs'
+import path from 'node:path'
+import http from 'node:http'
+import { spawnSync } from 'node:child_process'
+import { app, protocol, net, clipboard } from 'electron'
+import { pathToFileURL } from 'node:url'
+import { Client } from '@modelcontextprotocol/sdk/client/index.js'
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
+
+const [sandbox, phase] = process.argv.slice(2)
+assert.ok(sandbox && phase)
+console.log(`[verify-mcp] Electron ${phase} starting.`)
+app.setPath('userData', sandbox)
+app.commandLine.appendSwitch('enable-features', 'WebCodecs,WebCodecsExperimental')
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: 'media',
+    privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true },
+  },
+])
+app.on('window-all-closed', () => {})
+
+async function run() {
+  await app.whenReady()
+  console.log('[verify-mcp] Electron ready.')
+
+  const manager = await import('../electron/main/features/mcp-manager.ts')
+  const { appState } = await import('../electron/main/state.ts')
+  const { registerIpcHandlers } = await import('../electron/main/ipc/index.ts')
+  const { resolveMediaRequestPath } = await import('../electron/main/lib/media-url.ts')
+  const { getFFmpegPath } = await import('../electron/main/lib/utils.ts')
+  const { MCP_OPERATIONS, describeOperation } = await import('../src/lib/mcp/catalog.ts')
+  const { default: Store } = await import('electron-store')
+  const store = new Store()
+  store.set('storage.recordsaasRootPath', path.join(sandbox, 'projects'))
+  protocol.handle('media', async (request) => {
+    const file = resolveMediaRequestPath(request.url, process.env.VITE_PUBLIC)
+    if (!file || !fsSync.existsSync(file)) return new Response('Not found', { status: 404 })
+    const response = await net.fetch(pathToFileURL(file).href)
+    const headers = new Headers(response.headers)
+    headers.set('Access-Control-Allow-Origin', '*')
+    return new Response(response.body, { status: response.status, headers })
+  })
+  registerIpcHandlers()
+  const importedFiles = new Set()
+  let client
+  let blocker
+
+  const connect = async (endpoint) => {
+    const next = new Client({ name: 'recordsaas-verification', version: '1.0' })
+    await next.connect(new StreamableHTTPClientTransport(new URL(endpoint)))
+    return next
+  }
+  const tool = async (name, args = {}, expectedError = false) => {
+    const result = await client.callTool({ name, arguments: args })
+    const value = result.structuredContent ?? JSON.parse(result.content.find((item) => item.type === 'text').text)
+    assert.equal(Boolean(result.isError), expectedError, `${name}: ${JSON.stringify(value)}`)
+    return value
+  }
+  const state = (section = 'summary', extra = {}) => tool('editor_state', { section, ...extra })
+  const command = (operation, args = {}, contextId = 'main', expectedError = false) =>
+    tool('editor_command', { operation, args, contextId }, expectedError)
+  const finishJob = async (jobId, expectedStatus = 'completed') => {
+    const until = Date.now() + 60_000
+    while (Date.now() < until) {
+      const { jobs } = await state('jobs', { limit: 100 })
+      const job = jobs.find((item) => item.id === jobId)
+      assert.ok(job, `Missing job ${jobId}`)
+      if (job.status !== 'running') {
+        assert.equal(job.status, expectedStatus, JSON.stringify(job))
+        return job
+      }
+      await new Promise((resolve) => setTimeout(resolve, 100))
+    }
+    throw new Error(`Job ${jobId} did not finish.`)
+  }
+  const longCommand = async (operation, args, contextId = 'main') =>
+    (await finishJob((await command(operation, args, contextId)).jobId)).result
+  const freePort = () =>
+    new Promise((resolve, reject) => {
+      const listener = http.createServer()
+      listener.once('error', reject)
+      listener.listen(0, '127.0.0.1', () => {
+        const port = listener.address().port
+        listener.close(() => resolve(port))
+      })
+    })
+  const fixture = (args) => {
+    const result = spawnSync(getFFmpegPath(), ['-hide_banner', '-loglevel', 'error', '-y', ...args], {
+      windowsHide: true,
+      encoding: 'utf8',
+    })
+    assert.equal(result.status, 0, result.stderr)
+  }
+
+  try {
+    if (phase === 'restart') {
+      const status = await manager.initializeMcpServer()
+      assert.equal(status.enabled, true)
+      assert.equal(status.running, true)
+      client = await connect(status.endpoint)
+      assert.equal((await client.listTools()).tools.length, 4)
+      await client.close()
+      await manager.configureMcpSettings({ enabled: false })
+      assert.equal(manager.getMcpServerStatus().running, false)
+      console.log('[verify-mcp] Restart persistence and disable passed.')
+    } else {
+      assert.deepEqual(manager.getMcpSettings(), { enabled: false, port: 32123 })
+      assert.equal((await manager.initializeMcpServer()).running, false)
+      const port = await freePort()
+      const status = await manager.configureMcpSettings({ enabled: true, port })
+      assert.equal(status.running, true)
+      client = await connect(status.endpoint)
+      const tools = (await client.listTools()).tools
+      assert.deepEqual(tools.map((item) => item.name).sort(), [
+        'editor_command',
+        'editor_help',
+        'editor_preview',
+        'editor_state',
+      ])
+      assert.ok(tools.every((item) => item.description.length < 160))
+      assert.equal((await state()).summary.projectOpen, false)
+      await command('project.list')
+      assert.equal((await client.listResourceTemplates()).resourceTemplates.length, 2)
+      assert.ok(
+        (await client.readResource({ uri: 'recordsaas://operations/take.split' })).contents[0].text.includes('offset'),
+      )
+      for (const [name, definition] of Object.entries(MCP_OPERATIONS)) {
+        definition.schema.parse(definition.example)
+        assert.ok(describeOperation(name).inputSchema)
+      }
+      console.log(
+        `[verify-mcp] No-credential connection, four tools, resources and ${Object.keys(MCP_OPERATIONS).length} operation schemas passed.`,
+      )
+
+      const video = path.join(sandbox, 'source.mp4')
+      const audio = path.join(sandbox, 'music.wav')
+      const silenceRecording = path.join(sandbox, 'recording-with-silence.wav')
+      const image = path.join(sandbox, 'overlay.png')
+      fixture([
+        '-f',
+        'lavfi',
+        '-i',
+        'testsrc2=size=320x180:rate=30',
+        '-t',
+        '6',
+        '-c:v',
+        'libx264',
+        '-g',
+        '30',
+        '-pix_fmt',
+        'yuv420p',
+        video,
+      ])
+      fixture(['-f', 'lavfi', '-i', 'sine=frequency=440:duration=6', audio])
+      fixture([
+        '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000:duration=3',
+        '-f', 'lavfi', '-i', 'anullsrc=channel_layout=mono:sample_rate=48000:duration=1',
+        '-f', 'lavfi', '-i', 'sine=frequency=660:sample_rate=48000:duration=0.5',
+        '-f', 'lavfi', '-i', 'anullsrc=channel_layout=mono:sample_rate=48000:duration=1',
+        '-f', 'lavfi', '-i', 'sine=frequency=880:sample_rate=48000:duration=0.5',
+        '-filter_complex', '[0:a][1:a][2:a][3:a][4:a]concat=n=5:v=0:a=1[out]',
+        '-map', '[out]', '-c:a', 'pcm_s16le', silenceRecording,
+      ])
+      fixture(['-f', 'lavfi', '-i', 'color=c=blue:s=80x80', '-frames:v', '1', image])
+      await longCommand('project.openVideo', { path: video })
+      assert.equal((await state()).summary.projectOpen, true)
+      assert.ok((await state()).summary.durationSeconds > 5.9)
+      const renderer = (code) => appState.editorWin.webContents.executeJavaScript(code, true)
+      const waitFor = async (predicate, message) => {
+        for (let attempt = 0; attempt < 100; attempt++) {
+          if (await predicate()) return
+          await new Promise((resolve) => setTimeout(resolve, 50))
+        }
+        assert.fail(message)
+      }
+      await renderer(`document.querySelector('button[aria-label="Open Settings"]').click()`)
+      await waitFor(
+        () =>
+          renderer(
+            `Boolean([...document.querySelectorAll('button')].find(button => button.textContent.trim() === 'MCP'))`,
+          ),
+        'MCP settings tab missing',
+      )
+      await renderer(
+        `[...document.querySelectorAll('button')].find(button => button.textContent.trim() === 'MCP').click()`,
+      )
+      await waitFor(
+        () => renderer(`Boolean(document.querySelector('input[aria-label="Ativar servidor MCP local"]'))`),
+        'MCP controls missing',
+      )
+      assert.ok(await renderer(`document.body.textContent.includes('Servidor em execução')`))
+      const previousClipboard = clipboard.readText()
+      try {
+        await renderer(
+          `[...document.querySelectorAll('button')].find(button => button.textContent.trim() === 'Copiar URL').click()`,
+        )
+        await waitFor(() => clipboard.readText() === status.endpoint, 'Copy URL did not copy the endpoint')
+      } finally {
+        clipboard.writeText(previousClipboard)
+      }
+      await client.close()
+      await renderer(`document.querySelector('input[aria-label="Ativar servidor MCP local"]').click()`)
+      await waitFor(() => !manager.getMcpServerStatus().running, 'UI disable did not stop MCP')
+      await waitFor(
+        () => renderer(`!document.querySelector('input[aria-label="Ativar servidor MCP local"]').disabled`),
+        'UI disable stayed pending',
+      )
+      await renderer(`document.querySelector('input[aria-label="Ativar servidor MCP local"]').click()`)
+      await waitFor(() => manager.getMcpServerStatus().running, 'UI enable did not restart MCP')
+      client = await connect(manager.getMcpServerStatus().endpoint)
+      assert.ok((await tool('editor_help', { topic: 'takes' })).topics.takes.details['take.trim'].inputSchema)
+      console.log('[verify-mcp] Rendered settings enable/disable/status and actual clipboard URL passed.')
+      await command('take.mode', { enabled: true })
+      const firstTake = (await state('takes')).data[0]
+      const split = await command('take.split', { id: firstTake.id, offset: 3 })
+      assert.equal((await state('takes')).page.total, 2)
+      await command('take.trim', { id: split.createdTakeId, edge: 'start', delta: 0.25 })
+      await command('take.update', { id: firstTake.id, updates: { volume: 0.8, isMuted: false } })
+      await command('take.transition', {
+        transition: {
+          fromTakeId: firstTake.id,
+          toTakeId: split.createdTakeId,
+          type: 'dissolve',
+          duration: 0.25,
+          audioMode: 'crossfade',
+        },
+      })
+      await command('timeline.zoom', { factor: 2 })
+      const zoom = await command('region.add', {
+        regionType: 'zoom',
+        startTime: 1,
+        duration: 2,
+        properties: { mode: 'fixed', zoomLevel: 2, targetX: 0.1 },
+      })
+      const cut = await command('region.add', { regionType: 'cut', startTime: 1, duration: 1 })
+      const preview = await client.callTool({ name: 'editor_preview', arguments: { contextId: 'main', time: 1.5 } })
+      assert.ok(!preview.isError, JSON.stringify(preview))
+      assert.ok(preview.content.some((item) => item.type === 'image' && item.data.length > 100))
+      assert.ok(JSON.parse(preview.content.find((item) => item.type === 'text').text).time >= 2)
+      assert.ok((await state('regions', { id: zoom.id })).data)
+      await command('region.update', { id: cut.id, updates: { laneId: 'lane-1' } }, 'main', true)
+      await command('region.update', { id: zoom.id, updates: { nonExistingProperty: 1 } }, 'main', true)
+      await command('region.update', { id: zoom.id, updates: { laneId: 'missing-lane' } }, 'main', true)
+      await command('region.add', { regionType: 'blur', laneId: cut.region.laneId }, 'main', true)
+      const lane = (await command('timeline.lane.add')).lane
+      await command('region.update', { id: zoom.id, updates: { laneId: lane.id } })
+      await command('timeline.lane.move', { laneId: lane.id, direction: 'up' })
+      const importedAudio = await longCommand('audio.import', { path: audio })
+      importedFiles.add(importedAudio.asset.path)
+      await longCommand('audio.import', { path: 'music.wav' }).then(
+        () => assert.fail('Relative media path succeeded'),
+        () => undefined,
+      )
+      const audioRegion = await command('region.add', {
+        regionType: 'media-audio',
+        startTime: 0,
+        duration: 4,
+        properties: { volume: 0.7, fadeInDuration: 0.5 },
+      })
+      await command('region.adaptAudioToCuts', { id: audioRegion.id })
+      await command('audio.microphone', { volume: 1.2, muted: true })
+      await command('audio.system', { volume: 0.8, muted: false })
+      await command('audio.offset', { source: 'webcam', offsetMs: 120 })
+      const monitor = await longCommand('monitor.import', { path: video, kind: 'video', prepareForTake: true })
+      importedFiles.add(monitor.asset.path)
+      const duplicate = await command('take.duplicate', { id: firstTake.id })
+      await command('take.move', { id: duplicate.createdTakeId, direction: 'right' })
+      await command('take.replaceSource', {
+        id: duplicate.createdTakeId,
+        source: { kind: 'imported-video', assetId: monitor.monitor.id },
+        sourceDuration: monitor.monitor.duration,
+        audioMode: 'source',
+      })
+      assert.equal((await state('takes', { id: duplicate.createdTakeId })).data.source.assetId, monitor.monitor.id)
+      await command('take.delete', { id: duplicate.createdTakeId })
+      await command('monitor.addInstance', { monitorId: monitor.monitor.id, startTime: 0 })
+      const nested = await command('monitor.edit.begin', { id: monitor.monitor.id })
+      assert.ok(nested.contextId.startsWith('monitor:'))
+      await command('frame.update', { padding: 15 }, 'main', true)
+      await command('frame.update', { padding: 15 }, nested.contextId)
+      const nestedAudio = await longCommand('audio.import', { path: audio }, nested.contextId)
+      importedFiles.add(nestedAudio.asset.path)
+      assert.ok(fsSync.existsSync(importedAudio.asset.path), 'Nested import deleted the main timeline audio asset')
+      const overlay = await longCommand('monitor.import', { path: image, kind: 'image' }, nested.contextId)
+      importedFiles.add(overlay.asset.path)
+      await command('monitor.addInstance', { monitorId: overlay.monitor.id, startTime: 0 }, nested.contextId)
+      const nestedPreview = await client.callTool({
+        name: 'editor_preview',
+        arguments: { contextId: nested.contextId, time: 0.5 },
+      })
+      assert.ok(!nestedPreview.isError, JSON.stringify(nestedPreview))
+      await command('region.add', { regionType: 'temporal-properties' }, nested.contextId, true)
+      await command('monitor.edit.finish', {}, nested.contextId)
+      assert.equal((await state()).contextId, 'main')
+      assert.equal((await state('audio')).data.media.path, importedAudio.asset.path)
+      assert.equal((await state('monitors', { id: nested.editCopyId })).data.timeline.frameStyles.padding, 15)
+      await command('frame.update', { padding: 24 })
+      await command('history.undo')
+      assert.notEqual((await state('appearance')).data.frameStyles.padding, 24)
+      await command('history.redo')
+      assert.equal((await state('appearance')).data.frameStyles.padding, 24)
+      const extraRegion = await command('region.add', {
+        regionType: 'blur',
+        startTime: 3,
+        duration: 1,
+        properties: { width: 0.2 },
+      })
+      await command('history.undo')
+      assert.equal((await state('regions', { id: extraRegion.id })).data, null)
+      await command('history.redo')
+      assert.ok((await state('regions', { id: extraRegion.id })).data)
+      const temporal = await command('region.add', {
+        regionType: 'temporal-properties',
+        startTime: 3,
+        duration: 1,
+        properties: { target: 'main-screen', mainScreen: { background: { type: 'image', imagePath: image } } },
+      })
+      const copiedBackground = temporal.region.mainScreen.background.imagePath
+      assert.notEqual(copiedBackground, image)
+      assert.ok(fsSync.existsSync(copiedBackground))
+      importedFiles.add(copiedBackground)
+      await command('cursor.configure', { theme: 'missing-theme' }, 'main', true)
+      const cursors = await command('cursor.configure')
+      assert.ok(cursors.themes.length)
+      await command('cursor.configure', { theme: 'Default', scale: 2 })
+      const saved = await longCommand('project.save', { name: 'MCP verification' })
+      assert.ok(saved.filePath)
+      const savedProjectPath = path.join(saved.filePath, 'project.rsproj')
+      const silenceProject = JSON.parse(await fs.readFile(savedProjectPath, 'utf8'))
+      silenceProject.audioPath = silenceRecording
+      silenceProject.recordingSyncOffsetMs = 0
+      silenceProject.captureSourceOffsetsMs = { ...silenceProject.captureSourceOffsetsMs, recording: 0 }
+      silenceProject.takeModeEnabled = false
+      silenceProject.cutRegions = {}
+      silenceProject.changeSoundRegions = {}
+      await fs.writeFile(savedProjectPath, JSON.stringify(silenceProject, null, 2))
+      await longCommand('project.open', { path: savedProjectPath })
+      const silenceResult = await longCommand('audio.removeSilence', {
+        source: 'recording',
+        thresholdDb: -35,
+        minimumSilenceSeconds: 0.5,
+        paddingSeconds: 0.12,
+      })
+      assert.equal(silenceResult.createdCuts.length, 2, JSON.stringify(silenceResult))
+      assert.ok(
+        silenceResult.createdCuts.every((cut) => cut.duration > 0.6 && cut.duration < 0.9),
+        JSON.stringify(silenceResult),
+      )
+      await command('history.undo')
+      for (const cut of silenceResult.createdCuts) {
+        assert.equal((await state('regions', { id: cut.id })).data, null)
+      }
+      await command('history.redo')
+      for (const cut of silenceResult.createdCuts) {
+        assert.ok((await state('regions', { id: cut.id })).data)
+      }
+      console.log('[verify-mcp] Silence detection created two native cuts in one undo/redo command.')
+      await longCommand('project.open', { path: savedProjectPath })
+      assert.equal((await state('appearance')).data.frameStyles.padding, 24)
+      assert.ok((await state()).summary.monitorAssetCount >= 2)
+      const legacyPath = path.join(sandbox, 'legacy.rsproj')
+      await fs.writeFile(
+        legacyPath,
+        JSON.stringify({
+          videoPath: video,
+          metadata: [],
+          videoDimensions: { width: 320, height: 180 },
+          recordingGeometry: { x: 0, y: 0, width: 320, height: 180 },
+          duration: 6,
+        }),
+      )
+      await longCommand('project.open', { path: legacyPath })
+      assert.equal((await state()).summary.projectOpen, true)
+      await longCommand('project.open', { path: path.join(sandbox, 'missing.rsproj') }).then(
+        () => assert.fail('Missing project succeeded'),
+        () => undefined,
+      )
+      console.log(
+        '[verify-mcp] Real editor: video open, takes/transition, cut-over-zoom preview, lanes, audio, nested monitors, context restoration, undo/redo and current/legacy project roundtrip passed.',
+      )
+
+      const exportArgs = {
+        settings: { format: 'mp4', resolution: '480p', fps: 30, quality: 'low', adaptiveRender: false },
+        outputPath: path.join(sandbox, 'export.mp4'),
+      }
+      const deniedJob = (await command('export.start', exportArgs)).jobId
+      const denied = await finishJob(deniedJob, 'failed')
+      assert.match(denied.error, /session|AUTH_REQUIRED/i)
+      globalThis.__mcpFixtureAuthorization = 'authorized'
+      const exported = await longCommand('export.start', exportArgs)
+      assert.equal(exported.success, true)
+      assert.ok((await fs.stat(exportArgs.outputPath)).size > 1000)
+      globalThis.__mcpFixtureAuthorization = 'slow'
+      const cancelledJob = (
+        await command('export.start', { ...exportArgs, outputPath: path.join(sandbox, 'cancelled.mp4') })
+      ).jobId
+      await command('job.cancel', { jobId: cancelledJob })
+      await finishJob(cancelledJob, 'cancelled')
+      delete globalThis.__mcpFixtureAuthorization
+      console.log(
+        '[verify-mcp] Native export/account denial passed; actual MP4 render and cancellation passed with fixture authorization (no account/credit request).',
+      )
+
+      await client.close()
+      const nextPort = await freePort()
+      await renderer(`document.querySelector('button[aria-label="Open Settings"]').click()`)
+      await waitFor(
+        () =>
+          renderer(
+            `Boolean([...document.querySelectorAll('button')].find(button => button.textContent.trim() === 'MCP'))`,
+          ),
+        'MCP settings tab missing after project reload',
+      )
+      await renderer(
+        `[...document.querySelectorAll('button')].find(button => button.textContent.trim() === 'MCP').click()`,
+      )
+      await waitFor(
+        () => renderer(`Boolean(document.querySelector('input[aria-label="Porta MCP"]'))`),
+        'MCP port control missing',
+      )
+      const changePortInUi = (port) =>
+        renderer(`(async () => {
+      const input = document.querySelector('input[aria-label="Porta MCP"]')
+      input.focus()
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, '${port}')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+      await new Promise(resolve => setTimeout(resolve, 50))
+      input.blur()
+    })()`)
+      await changePortInUi(nextPort)
+      await waitFor(
+        () => manager.getMcpServerStatus().endpoint === `http://127.0.0.1:${nextPort}/mcp`,
+        'UI port change did not rebind MCP',
+      )
+      const changed = manager.getMcpServerStatus()
+      client = await connect(changed.endpoint)
+      assert.equal((await client.listTools()).tools.length, 4)
+      await assert.rejects(fetch(`http://127.0.0.1:${port}/mcp`))
+      await client.close()
+      blocker = http.createServer()
+      await new Promise((resolve) => blocker.listen(0, '127.0.0.1', resolve))
+      await changePortInUi(blocker.address().port)
+      await waitFor(() => Boolean(manager.getMcpServerStatus().error), 'UI occupied port did not return an error')
+      const occupied = manager.getMcpServerStatus()
+      assert.equal(occupied.running, false)
+      assert.match(occupied.error, /already in use/)
+      await waitFor(
+        () => renderer(`Boolean(document.querySelector('[role="alert"]')?.textContent.includes('already in use'))`),
+        'Occupied port error missing from settings UI',
+      )
+      await new Promise((resolve) => blocker.close(resolve))
+      blocker = null
+      await manager.configureMcpSettings({ port: nextPort })
+      console.log('[verify-mcp] Port change, old listener closure and occupied-port error passed.')
+    }
+    await manager.stopMcpServer()
+    appState.editorWin?.destroy()
+    for (const file of importedFiles) await fs.rm(file, { force: true })
+    app.exit(0)
+  } catch (error) {
+    console.error('[verify-mcp]', error)
+    await manager.stopMcpServer()
+    appState.editorWin?.destroy()
+    for (const file of importedFiles) await fs.rm(file, { force: true })
+    app.exit(1)
+  }
+}
+
+void run().catch((error) => {
+  console.error('[verify-mcp]', error)
+  app.exit(1)
+})

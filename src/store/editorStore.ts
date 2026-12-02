@@ -19,6 +19,30 @@ import { createAudioSlice, initialAudioState } from './slices/audioSlice'
 // Combine all actions into one type for the final store
 type EditorStore = EditorState & AllActions
 
+let historyBatchActive = false
+let flushPendingHistory = () => {}
+let cancelPendingHistory = () => {}
+let resetHistoryBatch = () => {}
+let commitHistoryBatch = () => {}
+
+export function beginEditorHistoryBatch() {
+  flushPendingHistory()
+  resetHistoryBatch()
+  historyBatchActive = true
+}
+
+export function finishEditorHistoryBatch() {
+  commitHistoryBatch()
+  historyBatchActive = false
+  resetHistoryBatch()
+}
+
+export function clearEditorHistory() {
+  cancelPendingHistory()
+  resetHistoryBatch()
+  useEditorStore.temporal.getState().clear()
+}
+
 export const useEditorStore = create(
   temporal(
     immer<EditorStore>((set, get) => ({
@@ -163,7 +187,27 @@ export const useEditorStore = create(
         }
       },
       equality: shallow,
-      handleSet: (handleSet) => debounce(handleSet, 500),
+      handleSet: (handleSet) => {
+        // Zundo supplies snapshot arguments here; its published callback type is setState.
+        type Snapshot = Partial<EditorStore>
+        type HistoryArgs = [boolean | undefined, Snapshot, Snapshot | null | undefined]
+        const save = handleSet as unknown as (past: Snapshot, ...args: HistoryArgs) => void
+        const delayed = debounce(save, 500)
+        let firstState: Snapshot | undefined
+        let lastArgs: HistoryArgs | undefined
+        flushPendingHistory = () => { delayed.flush() }
+        cancelPendingHistory = () => { delayed.cancel() }
+        resetHistoryBatch = () => { firstState = undefined; lastArgs = undefined }
+        commitHistoryBatch = () => { if (firstState && lastArgs) save(firstState, ...lastArgs) }
+        return (pastState, replace, currentState, deltaState) => {
+          if (historyBatchActive) {
+            firstState ??= pastState as Snapshot
+            lastArgs = [replace, currentState, deltaState]
+          } else {
+            delayed(pastState as Snapshot, replace, currentState, deltaState)
+          }
+        }
+      },
     },
   ),
 )

@@ -16,6 +16,7 @@ import { handleAuthDeepLinkUrl } from './features/auth-manager'
 import { onAppQuit, startRecording, loadVideoFromFile } from './features/recording-manager'
 import { initializeMouseTrackerDependencies } from './features/mouse-tracker'
 import { appState } from './state'
+import { initializeMcpServer, registerMcpServerExit } from './features/mcp-manager'
 
 // --- Initialization ---
 setupLogging()
@@ -310,6 +311,8 @@ app.whenReady().then(async () => {
   })
 
   registerIpcHandlers()
+  registerMcpServerExit()
+  await initializeMcpServer()
   createRecorderWindow()
 
   if (pendingDeepLinkUrl) {

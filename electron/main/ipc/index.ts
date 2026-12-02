@@ -1,4 +1,4 @@
-import { ipcMain } from 'electron'
+import { ipcMain, type IpcMainInvokeEvent, type IpcMainEvent } from 'electron'
 import * as appHandlers from './handlers/app'
 import * as audioWaveformHandlers from './handlers/audio-waveform'
 import * as authHandlers from './handlers/auth'
@@ -9,8 +9,50 @@ import * as mediaHandlers from './handlers/media'
 import * as recordingHandlers from './handlers/recording'
 import * as settingsHandlers from './handlers/settings'
 import * as shellHandlers from './handlers/shell'
+import { appState } from '../state'
+import { configureMcpSettings, getMcpServerStatus, handleMcpEditorResponse, handleMcpJobUpdate, handleMcpProjectLoadResponse, importMcpProjectIntoEditor, importMcpVideoIntoEditor } from '../features/mcp-manager'
+import { importMcpMediaAsset } from './handlers/media'
+
+const isApplicationWindow = (event: IpcMainEvent | IpcMainInvokeEvent) =>
+  event.sender === appState.editorWin?.webContents || event.sender === appState.recorderWin?.webContents
 
 export function registerIpcHandlers() {
+  ipcMain.handle('mcp:get-status', (event) => {
+    if (!isApplicationWindow(event)) throw new Error('MCP status is only available to RecordSaaS windows.')
+    return getMcpServerStatus()
+  })
+  ipcMain.handle('mcp:set-settings', (event, settings: { enabled?: boolean; port?: number }) => {
+    if (!isApplicationWindow(event)) throw new Error('MCP settings are only available to RecordSaaS windows.')
+    if (settings?.enabled !== undefined && typeof settings.enabled !== 'boolean') throw new Error('enabled must be a boolean.')
+    if (settings?.port !== undefined && (!Number.isInteger(settings.port) || settings.port < 1024 || settings.port > 65535)) {
+      throw new Error('Port must be an integer from 1024 to 65535.')
+    }
+    return configureMcpSettings(settings || {})
+  })
+  ipcMain.handle('mcp:import-media', async (event, input: { kind?: string; filePath?: string; prepareForTake?: boolean }) => {
+    if (event.sender !== appState.editorWin?.webContents) throw new Error('Media import requires the active editor window.')
+    if (input?.kind !== 'audio' && input?.kind !== 'image' && input?.kind !== 'video') throw new Error('kind must be audio, image or video.')
+    if (typeof input.filePath !== 'string' || !input.filePath.trim()) throw new Error('filePath is required.')
+    return importMcpMediaAsset(input.kind, input.filePath, input.kind === 'video' && input.prepareForTake === true)
+  })
+  ipcMain.handle('mcp:detect-audio-silences', (event, input: unknown) => {
+    if (event.sender !== appState.editorWin?.webContents) throw new Error('Audio silence detection requires the active editor window.')
+    return audioWaveformHandlers.handleDetectAudioSilences(event, input)
+  })
+  ipcMain.handle('mcp:import-project', (event, filePath: string) => {
+    if (event.sender !== appState.editorWin?.webContents) throw new Error('Project import requires the active editor window.')
+    if (typeof filePath !== 'string' || !filePath.trim()) throw new Error('filePath is required.')
+    return importMcpProjectIntoEditor(filePath)
+  })
+  ipcMain.handle('mcp:import-video', (event, filePath: string) => {
+    if (event.sender !== appState.editorWin?.webContents) throw new Error('Video import requires the active editor window.')
+    if (typeof filePath !== 'string' || !filePath.trim()) throw new Error('filePath is required.')
+    return importMcpVideoIntoEditor(filePath)
+  })
+  ipcMain.on('mcp:renderer-response', handleMcpEditorResponse)
+  ipcMain.on('mcp:job-update', handleMcpJobUpdate)
+  ipcMain.on('mcp:project-load-complete', handleMcpProjectLoadResponse)
+
   // App & Window
   ipcMain.handle('app:getPath', appHandlers.handleGetPath)
   ipcMain.handle('app:getVersion', appHandlers.handleGetVersion)

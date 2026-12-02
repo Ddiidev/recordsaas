@@ -2,6 +2,11 @@ import { spawn } from 'node:child_process'
 import fs from 'node:fs/promises'
 import { getFFmpegPath } from '../../lib/utils'
 import { normalizeMediaPath } from '../../lib/media-url'
+import type {
+  McpAudioSilenceDetectionRequest,
+  McpAudioSilenceDetectionResult,
+  McpAudioSilenceRange,
+} from '../../../../src/types/mcp'
 
 const WAVEFORM_SAMPLE_RATE = 1200
 const SAMPLES_PER_PEAK = 100
@@ -75,6 +80,95 @@ export async function handleBuildAudioWaveform(
       }
       appendPeak()
       resolve({ peaks, peaksPerSecond: WAVEFORM_SAMPLE_RATE / SAMPLES_PER_PEAK })
+    })
+  })
+}
+
+export async function handleDetectAudioSilences(
+  _event: unknown,
+  input: unknown,
+): Promise<McpAudioSilenceDetectionResult> {
+  if (!input || typeof input !== 'object') throw new Error('Audio silence detection options are required.')
+  const options = input as Partial<McpAudioSilenceDetectionRequest>
+  const normalizedPath = normalizeMediaPath(options.filePath)
+  if (!normalizedPath) throw new Error('Audio source path is required.')
+  if (
+    typeof options.thresholdDb !== 'number' ||
+    !Number.isFinite(options.thresholdDb) ||
+    options.thresholdDb < -80 ||
+    options.thresholdDb > -10
+  ) {
+    throw new Error('thresholdDb must be between -80 and -10.')
+  }
+  if (
+    typeof options.minimumSilenceSeconds !== 'number' ||
+    !Number.isFinite(options.minimumSilenceSeconds) ||
+    options.minimumSilenceSeconds < 0.1 ||
+    options.minimumSilenceSeconds > 30
+  ) {
+    throw new Error('minimumSilenceSeconds must be between 0.1 and 30.')
+  }
+
+  const stats = await fs.stat(normalizedPath)
+  if (!stats.isFile()) throw new Error('Audio source is not a file.')
+
+  return new Promise((resolve, reject) => {
+    const silences: McpAudioSilenceRange[] = []
+    let pendingSilenceStart: number | null = null
+    let durationSeconds: number | null = null
+    let lineBuffer = ''
+    let stderrTail = ''
+
+    const processLine = (line: string) => {
+      const durationMatch = /Duration:\s*(\d+):(\d+):([\d.]+)/.exec(line)
+      if (durationMatch) {
+        durationSeconds = Number(durationMatch[1]) * 3600 + Number(durationMatch[2]) * 60 + Number(durationMatch[3])
+      }
+      const startMatch = /silence_start:\s*(-?[\d.]+)/.exec(line)
+      if (startMatch) pendingSilenceStart = Math.max(0, Number(startMatch[1]))
+      const endMatch = /silence_end:\s*(-?[\d.]+)\s*\|\s*silence_duration:\s*([\d.]+)/.exec(line)
+      if (endMatch && pendingSilenceStart !== null) {
+        const endSeconds = Math.max(pendingSilenceStart, Number(endMatch[1]))
+        silences.push({ startSeconds: pendingSilenceStart, endSeconds })
+        pendingSilenceStart = null
+      }
+    }
+
+    const ffmpeg = spawn(
+      getFFmpegPath(),
+      [
+        '-hide_banner',
+        '-nostats',
+        '-i',
+        normalizedPath,
+        '-vn',
+        '-af',
+        `silencedetect=noise=${options.thresholdDb}dB:d=${options.minimumSilenceSeconds}`,
+        '-f',
+        'null',
+        '-',
+      ],
+      { windowsHide: true },
+    )
+
+    ffmpeg.stderr.on('data', (chunk: Buffer) => {
+      const text = chunk.toString()
+      stderrTail = `${stderrTail}${text}`.slice(-4_000)
+      const lines = `${lineBuffer}${text}`.split(/\r?\n/)
+      lineBuffer = lines.pop() || ''
+      lines.forEach(processLine)
+    })
+    ffmpeg.once('error', reject)
+    ffmpeg.once('close', (code) => {
+      if (lineBuffer.trim()) processLine(lineBuffer)
+      if (code !== 0) {
+        reject(new Error(stderrTail.trim() || `FFmpeg silence detection exited with code ${code ?? 'unknown'}.`))
+        return
+      }
+      if (pendingSilenceStart !== null && durationSeconds !== null && durationSeconds > pendingSilenceStart) {
+        silences.push({ startSeconds: pendingSilenceStart, endSeconds: durationSeconds })
+      }
+      resolve({ durationSeconds, silences })
     })
   })
 }

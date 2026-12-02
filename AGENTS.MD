@@ -17,7 +17,7 @@ When compressing this file for a new AI session, these items are mandatory:
 ## 1. Product Mission and Scope
 
 Electron desktop app: screen recording, timeline editing, export. Fork of ScreenArc.
-- Record full screen/window/area. Camera overlay + cursor effects. Layouts: `overlay`, `side-by-side`.
+- Record full screen/window/area. Camera overlay + cursor effects. Layouts: `overlay`, `side-by-side`, and portrait-only `vertical`.
 - Export video; persist/reload via `.rsproj`. Media audio import + lane control.
 - Optional Windows/Linux computer-audio capture: Windows = bundled WASAPI loopback helper (AAC ADTS); Linux = FFmpeg `pulse` monitor.
 - Scope boundaries: desktop-first; no multi-track media audio authoring; computer audio is simple `systemAudioPath` asset; macOS disabled in recorder UI.
@@ -45,6 +45,19 @@ Media URL invariant:
 - `media` scheme registered with streaming privileges before `app.ready`, served via `protocol.handle` with HTTP `Range`/`206` support.
 - Backward compatible with legacy `media://...` paths; never serialize `media://file?path=...` as real project path.
 
+Local MCP editor bridge:
+- Optional MCP server lives in Main and binds only `127.0.0.1`; default off, port `32123`, no credentials. Settings are persisted at `mcp.enabled` and `mcp.port` in `electron-store`; the Settings → MCP tab applies changes immediately and reports bind failures.
+- Endpoint: `http://127.0.0.1:<port>/mcp`. Uses the official TypeScript MCP SDK with stateless Streamable HTTP and JSON responses. Do not bind to `0.0.0.0` or add authentication unless the product scope changes.
+- Four concise tools: `editor_help` (topic/operation schemas), `editor_state` (summary by default; filtered/paginated project, take, timeline, region, media, monitor and appearance details), `editor_command` (catalog-validated native action), and `editor_preview` (rendered canvas image + effective timestamp). Matching help resources: `recordsaas://help/{topic}` and `recordsaas://operations/{operation}`.
+- Agent workflow: `editor_state` → `editor_help({operation})` → `editor_command` → `editor_state`; request `editor_preview` for visual verification. Every edit supplies the current `contextId` (`main` or `monitor:<id>`). Main-only actions reject nested monitor context; nested edits remain isolated until `monitor.edit.finish`.
+- `src/lib/mcp/catalog.ts` is the shared operation/schema/help registry; `src/lib/mcp/dispatcher.ts` serializes renderer edits and calls Zustand/Zundo and existing editor flows. Main ↔ renderer requests use typed IPC in `electron/main/features/mcp-manager.ts`, `electron/main/ipc/index.ts` and `electron/preload.ts`.
+- Long operations return `jobId`; inspect `editor_state({section:"jobs"})`, use `job.cancel` only when cancellable. Export progress/results use the existing export flow and retain account/entitlement checks.
+- MCP media imports require explicit absolute paths and copy media into app-owned storage. `project.open` loads `.rsproj`; `project.openVideo` creates an editable project from a local video; project loading is acknowledged only after renderer state is ready. Recording controls are outside MCP scope.
+- Each MCP command forms one complete Zundo entry; pending native history is flushed before execution and cleared on project load. Imported assets must remain available to undo history and other monitor timelines. Preview temporarily disables background throttling so a minimized/occluded editor can still render its requested frame.
+- Validation: `npm run build` then `npm run verify:mcp` runs the actual Electron Main/preload/renderer with isolated settings, local media and an SDK client. It checks account denial with the real authorization flow; successful MP4 rendering/cancellation uses authorization injected only into the temporary test bundle, never production auth code.
+- Time contract: source seconds describe original media, Take Mode composition seconds follow ordered EDL and transitions, and output seconds follow cuts/speed. Take positions are derived; never pass destination positions. A cut hides visual/audio/effect output across that interval while authored overlapping regions remain in state. Trim changes a source window; deleting a take ripples the EDL.
+- `timeline.zoom` changes viewport scale (1×–100×); zoom regions change the rendered image. Zoom pan coordinates are centered fractions `[-0.5,0.5]`. Monitor asset identity differs from each floating-monitor region instance; first nested edit creates/reuses the `<name> Edit` copy. Only `Content Root` may hold cuts/change-sound; lane order defines overlay precedence. Global recording/system gain is linear 0–1.5; media/per-region gain is 0–1. Recording/system positive sync offsets delay, webcam positive offset advances; offsets are milliseconds.
+
 ## 3. Code Map (Where to Read First)
 
 Entry/app flow: `src/App.tsx`, `src/pages/RecorderPage.tsx`, `src/components/recorder/ImportProjectModal.tsx`, `src/lib/recorder-window.ts`, `src/pages/EditorPage.tsx`, `src/pages/RendererPage.tsx`
@@ -55,9 +68,10 @@ Timeline/media UI: `src/components/editor/Timeline.tsx`, `src/lib/takes.ts`, `sr
 
 Preview/export: `src/components/editor/Preview.tsx`, `src/components/editor/PreviewControls.tsx`, `src/components/editor/ExportModal.tsx`, `src/hooks/useExportProcess.ts`, `src/pages/RendererPage.tsx`, `electron/main/features/export-manager.ts`
 
-IPC/integration: `electron/main/ipc/index.ts`, handlers `media.ts`/`recording.ts`/`export.ts`/`file-system.ts`/`auth.ts`, `electron/main/features/recording-manager.ts`, `electron/preload.ts`, `electron/main/features/screen-encoder.ts`, `electron/main/features/windows-screen-capture.ts`, native helper `native/RecordSaaS.SystemAudio/Program.cs`
+IPC/integration: `electron/main/ipc/index.ts`, handlers `media.ts`/`recording.ts`/`export.ts`/`file-system.ts`/`auth.ts`/`audio-waveform.ts`, `electron/main/features/recording-manager.ts`, `electron/preload.ts`, `electron/main/features/screen-encoder.ts`, `electron/main/features/windows-screen-capture.ts`, native helper `native/RecordSaaS.SystemAudio/Program.cs`
 
-Types: `src/types/index.ts`, `src/types/screen-encoder.ts`
+Types: `src/types/index.ts`, `src/types/screen-encoder.ts`, `src/types/mcp.ts`
+MCP: `electron/main/features/mcp-manager.ts`, `src/lib/mcp/catalog.ts`, `src/lib/mcp/dispatcher.ts`, `src/components/settings/McpTab.tsx`
 Release: `.github/workflows/release.yml`, `.releaserc.json`
 
 ## 4. State and Contract Baseline
@@ -70,6 +84,9 @@ Media-audio contract state fields:
 - `webcamSyncOffsetMs` (manual residual webcam offset, ms; persisted in `.rsproj`; default `0`, clamp `[-10000,10000]`; positive advances webcam, negative delays; copied from a custom Recording Profile into new recording metadata; applies only to the recorded webcam in Preview, scrub, Take Mode and Renderer/export; never to imported/temporal media)
 - `mediaAudioClip`, `mediaAudioRegions`, `changeSoundRegions`
 - `floatingMonitors`, `floatingMonitorRegions`
+- `FrameStyles.portraitScreenZoom` and `portraitScreenPanX`/`portraitScreenPanY` are optional for legacy `.rsproj` compatibility; absent values mean zoom `1` and centered pan `0`. They affect the main screen only in 9:16 and are included in temporal main-screen properties.
+- `webcamLayout.mode = vertical` is valid only for 9:16; switching the base composition to landscape returns that layout to overlay, and temporal vertical data renders as overlay in landscape. The camera spans the composition width, uses a 16:9 band capped at 38% of available canvas height, and supports `top-center`, `center-center`, and `bottom-center` anchors. Existing camera crop, border radius, and effects remain active.
+- MCP `audio.removeSilence` analyzes the selected captured audio with FFmpeg and adds native Content Root cut regions. Source capture offsets and sync offsets are mapped to composition time; Take Mode maps each audible session-audio take and rejects overlapping transitions. Existing cuts are subtracted before region creation.
 
 Take-mode contract: `takeModeEnabled` optional (defaults legacy); `sourceDuration` = physical length, `duration` = EDL length; `takes` order canonical, positions via `positionTakes`, never serialize destination starts; `takeTransitions` only adjacent, missing = hard cut; `currentTime` = composition time; lower timeline regions stay at absolute composition seconds; imported take video → app-owned storage + CFR GOP-2s proxy via `media:prepare-take-video`.
 
@@ -110,6 +127,9 @@ IPC contracts:
 - `media:import-audio` → `{canceled:true}` | `{canceled:false, asset:{path,name}}`. Media copied to runtime storage; original path never becomes session ownership.
 - `fs:listSavedProjects` → `{success, rootPath, projects: SavedProjectListItem[]}` (fields: name, folderPath, projectFilePath, thumbnailPath?, thumbnailUrl?, recordedAt, sizeBytes, isLegacy).
 - `recording:import-project-file` (from library modal) = same shape as `recording:import-project` (manual picker, compat path).
+- `mcp:get-status` / `mcp:set-settings` read and immediately apply the local server settings; `mcp:renderer-request` / `mcp:renderer-response` bridge tool calls; `mcp:job-update` reports job progress/result; `mcp:project-load-complete` acknowledges project readiness.
+- `mcp:import-media`, `mcp:import-project`, and `mcp:import-video` accept explicit paths only from the active editor renderer; imported assets are copied/prepared by Main and renderer project loading must complete before the import resolves.
+- `mcp:detect-audio-silences` accepts only the active editor renderer, validates the source path and detection range, and returns FFmpeg silence intervals; `audio.removeSilence` maps them to native Content Root cuts in the renderer timeline.
 
 ## 5. UI and Styling Baseline
 
@@ -197,6 +217,8 @@ Simulation: UI tweak → H2/H3 first. Media-audio → H4/H5 first. IPC/export �
 4. Media ownership: runtime uses copied assets in app-owned path; original user files are not session-managed.
 5. Lane precedence: upper wins; region edits keep valid bounds.
 6. Scope discipline: request-specific only; no unrelated refactors in behavioral fixes.
+7. MCP scope: keep the listener loopback-only and opt-in; validate every operation against the shared catalog, serialize editor mutations, enforce active timeline context, and return an error when the editor does not apply a requested operation.
+8. New MCP audio analysis crosses Main through a typed preload method and editor-only IPC. Keep silence ranges in source-time units until the dispatcher maps capture/sync offsets, Take Mode positions, and Content Root bounds.
 
 ## 11. Known Defects and Confirmed Regression Knowledge
 
