@@ -54,6 +54,7 @@ import { WebcamCropEditor } from './preview/WebcamCropEditor'
 import { BackgroundSettings } from './sidepanel/BackgroundSettings'
 import { FrameEffectsSettings } from './sidepanel/FrameEffectsSettings'
 import { CameraSettingsControls } from './sidepanel/CameraSettings'
+import { SpeedControl } from './SpeedControl'
 
 interface RegionSettingsPanelProps {
   region: TimelineRegion
@@ -253,37 +254,27 @@ function BlurSettings({ region }: { region: BlurRegion }) {
   )
 }
 
-const SPEED_OPTIONS = [1, 1.2, 1.4, 1.5, 1.6, 2, 3, 4, 8, 16]
-
 function SpeedSettings({ region }: { region: SpeedRegion }) {
   const { updateRegion, deleteRegion, applySpeedToAll } = useEditorStore.getState()
+
+  const handleApplyToAll = () => {
+    if (!window.confirm(`Apply ${region.speed}x to all speed regions?`)) return
+
+    applySpeedToAll(region.speed)
+  }
 
   return (
     <div className="space-y-6">
       <div className="space-y-2.5">
         <span className="text-sm font-medium text-sidebar-foreground">Playback Speed</span>
-        <Select
-          value={String(region.speed)}
-          onValueChange={(value) => updateRegion(region.id, { speed: Number(value) })}
-        >
-          <SelectTrigger className="h-10 text-sm border-border bg-card shadow-sm">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {SPEED_OPTIONS.map((speed) => (
-              <SelectItem key={speed} value={String(speed)}>
-                {speed}x
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+        <SpeedControl speed={region.speed} onChange={(speed) => updateRegion(region.id, { speed })} />
       </div>
 
       <div className="pt-2 space-y-3">
         <Button
           variant="outline"
           size="sm"
-          onClick={() => applySpeedToAll(region.speed)}
+          onClick={handleApplyToAll}
           className="w-full h-10 border-border hover:bg-accent hover:text-accent-foreground transition-all duration-200 flex items-center gap-2 justify-center font-medium"
         >
           <span>Apply {region.speed}x to all</span>
@@ -561,7 +552,17 @@ function TemporalPropertiesSettings({ region }: { region: TemporalPropertiesRegi
             webcamPosition={webcamPosition}
             webcamStyles={webcamStyles}
             setWebcamVisibility={(isVisible) => updateWebcam({ isVisible })}
-            updateWebcamLayout={(layout) => updateWebcam({ layout: { ...webcamLayout, ...layout } })}
+            updateWebcamLayout={(layout) => {
+              const nextLayout = { ...webcamLayout, ...layout }
+              const position =
+                nextLayout.mode === 'vertical' &&
+                !['top-center', 'center-center', 'bottom-center'].includes(webcamPosition.pos)
+                  ? { pos: 'bottom-center' as typeof webcamPosition.pos }
+                  : nextLayout.mode !== 'vertical' && webcamPosition.pos === 'center-center'
+                    ? { pos: DEFAULTS.CAMERA.PLACEMENT.POSITION.defaultValue as typeof webcamPosition.pos }
+                    : webcamPosition
+              updateWebcam({ layout: nextLayout, position })
+            }}
             setWebcamPosition={(position) => updateWebcam({ position })}
             updateWebcamStyle={updateWebcamStyle}
           />

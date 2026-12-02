@@ -1,10 +1,11 @@
 import { memo, useState } from 'react'
 import { TimelineRegion, SpeedRegion } from '../../../types'
 import { cn } from '../../../lib/utils'
-import { PlayerTrackNext, Check } from '@icons'
+import { PlayerTrackNext } from '@icons'
 import { useEditorStore } from '../../../store/editorStore'
 import { ContextMenu, ContextMenuItem, ContextMenuDivider, ContextMenuLabel } from '../../ui/context-menu'
 import { RegionResizeHandles } from './RegionResizeHandles'
+import { SpeedControl } from '../SpeedControl'
 
 interface SpeedRegionBlockProps {
   region: SpeedRegion
@@ -17,8 +18,6 @@ interface SpeedRegionBlockProps {
   ) => void
   setRef: (el: HTMLDivElement | null) => void
 }
-
-const SPEED_OPTIONS = [1, 1.2, 1.4, 1.5, 1.6, 2, 3, 4, 8, 16]
 
 export const SpeedRegionBlock = memo(
   ({ region, isSelected, isBeingDragged, onMouseDown, setRef }: SpeedRegionBlockProps) => {
@@ -41,12 +40,9 @@ export const SpeedRegionBlock = memo(
       setMenuOpen(true)
     }
 
-    const handleSpeedSelect = (speed: number) => {
-      updateRegion(region.id, { speed })
-      setMenuOpen(false)
-    }
-
     const handleApplyToAll = () => {
+      if (!window.confirm(`Apply ${region.speed}x to all speed regions?`)) return
+
       applySpeedToAll(region.speed)
       setMenuOpen(false)
     }
@@ -104,12 +100,7 @@ export const SpeedRegionBlock = memo(
           className="min-w-[120px]"
         >
           <ContextMenuLabel>Speed</ContextMenuLabel>
-          {SPEED_OPTIONS.map((speed) => (
-            <ContextMenuItem key={speed} onClick={() => handleSpeedSelect(speed)}>
-              <span className="flex-1">{speed}x</span>
-              {region.speed === speed && <Check className="w-4 h-4" />}
-            </ContextMenuItem>
-          ))}
+          <SpeedControl speed={region.speed} onChange={(speed) => updateRegion(region.id, { speed })} compact />
           <ContextMenuDivider />
           <ContextMenuItem onClick={handleApplyToAll}>Apply to all</ContextMenuItem>
         </ContextMenu>
