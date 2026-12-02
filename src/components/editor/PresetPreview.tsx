@@ -113,11 +113,14 @@ export function PresetPreview({
     }
   }, [styles])
 
-  const effectiveLayout = webcamLayout ?? {
+  const configuredLayout = webcamLayout ?? {
     mode: 'overlay' as const,
     side: 'right' as const,
     webcamWidthPercent: 30,
   }
+  const effectiveLayout = aspectRatio !== '9:16' && configuredLayout.mode === 'vertical'
+    ? { ...configuredLayout, mode: 'overlay' as const }
+    : configuredLayout
 
   const overlayWebcamStyle = useMemo(
     () => (webcamStyles ? buildWebcamStyle(webcamStyles, `${webcamStyles.size}%`) : {}),
@@ -129,6 +132,25 @@ export function PresetPreview({
     return buildWebcamStyle(webcamStyles, '100%')
   }, [webcamStyles])
 
+  const verticalWebcamStyle = useMemo(() => {
+    if (!webcamStyles) return {}
+    return {
+      ...buildWebcamStyle({ ...webcamStyles, shape: 'rectangle' }, '100%'),
+      aspectRatio: '16 / 9',
+      borderRadius: `${webcamStyles.borderRadius}px`,
+      maxHeight: '38%',
+    }
+  }, [webcamStyles])
+
+  const verticalWebcamClasses = useMemo(() => {
+    if (!webcamPosition) return ''
+    return cn('absolute left-0 z-20 overflow-hidden transition-all duration-300 ease-in-out', {
+      'top-0': webcamPosition.pos === 'top-center',
+      'top-1/2 -translate-y-1/2': webcamPosition.pos === 'center-center',
+      'bottom-0': webcamPosition.pos === 'bottom-center',
+    })
+  }, [webcamPosition])
+
   const overlayWebcamClasses = useMemo(() => {
     if (!webcamPosition) return ''
     return cn('absolute z-20 overflow-hidden transition-all duration-300 ease-in-out', {
@@ -137,6 +159,7 @@ export function PresetPreview({
       'top-4 right-4': webcamPosition.pos === 'top-right',
       'left-4 top-1/2 -translate-y-1/2': webcamPosition.pos === 'left-center',
       'right-4 top-1/2 -translate-y-1/2': webcamPosition.pos === 'right-center',
+      'top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2': webcamPosition.pos === 'center-center',
       'bottom-4 left-4': webcamPosition.pos === 'bottom-left',
       'bottom-4 left-1/2 -translate-x-1/2': webcamPosition.pos === 'bottom-center',
       'bottom-4 right-4': webcamPosition.pos === 'bottom-right',
@@ -173,6 +196,13 @@ export function PresetPreview({
               </div>
             )}
           </div>
+        ) : effectiveLayout.mode === 'vertical' && isWebcamVisible && webcamStyles && webcamPosition ? (
+          <>
+            <div className="w-full h-full" style={frameStyle}>
+              <PreviewScreen borderRadius={frameContentBorderRadius} />
+            </div>
+            <PreviewWebcam className={verticalWebcamClasses} style={verticalWebcamStyle} />
+          </>
         ) : (
           <>
             <div className="w-full h-full" style={frameStyle}>

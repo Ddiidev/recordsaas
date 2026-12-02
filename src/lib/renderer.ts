@@ -319,6 +319,8 @@ function getWebcamRectForPosition(
       return { x: edgePadding, y: outputHeight - height - edgePadding, width, height }
     case 'bottom-center':
       return { x: (outputWidth - width) / 2, y: outputHeight - height - edgePadding, width, height }
+    case 'center-center':
+      return { x: (outputWidth - width) / 2, y: (outputHeight - height) / 2, width, height }
     default:
       return { x: outputWidth - width - edgePadding, y: outputHeight - height - edgePadding, width, height }
   }
@@ -359,17 +361,34 @@ const createFrameConfig = (
   rect: Rect,
   frameStyles: RenderableState['frameStyles'],
   zIndex: number,
-): MediaRectConfig => ({
-  ...rect,
-  radius: frameStyles.borderRadius,
-  shadowBlur: frameStyles.shadowBlur,
-  shadowOffsetX: frameStyles.shadowOffsetX,
-  shadowOffsetY: frameStyles.shadowOffsetY,
-  shadowColor: frameStyles.shadowColor,
-  borderWidth: frameStyles.borderWidth,
-  borderColor: frameStyles.borderColor,
-  zIndex,
-})
+  outputWidth: number,
+  outputHeight: number,
+  isPortrait: boolean,
+): MediaRectConfig => {
+  const zoom = isPortrait ? Math.max(1, Math.min(3, frameStyles.portraitScreenZoom ?? 1)) : 1
+  const panX = isPortrait ? Math.max(-0.5, Math.min(0.5, frameStyles.portraitScreenPanX ?? 0)) : 0
+  const panY = isPortrait ? Math.max(-0.5, Math.min(0.5, frameStyles.portraitScreenPanY ?? 0)) : 0
+  const centerX = outputWidth / 2
+  const centerY = outputHeight / 2
+  const transformedRect = {
+    x: centerX + (rect.x - centerX) * zoom + panX * outputWidth,
+    y: centerY + (rect.y - centerY) * zoom + panY * outputHeight,
+    width: rect.width * zoom,
+    height: rect.height * zoom,
+  }
+
+  return {
+    ...transformedRect,
+    radius: frameStyles.borderRadius,
+    shadowBlur: frameStyles.shadowBlur,
+    shadowOffsetX: frameStyles.shadowOffsetX,
+    shadowOffsetY: frameStyles.shadowOffsetY,
+    shadowColor: frameStyles.shadowColor,
+    borderWidth: frameStyles.borderWidth,
+    borderColor: frameStyles.borderColor,
+    zIndex,
+  }
+}
 
 const createStyledCameraConfig = (rect: Rect, webcamStyles: WebcamStyles, zIndex: number): MediaRectConfig => ({
   ...rect,
@@ -500,11 +519,14 @@ const resolveLayoutConfig = ({
   availableHeight: number
 }): ResolvedLayout => {
   const { webcamLayout, webcamPosition, webcamStyles } = state
+  const effectiveLayout = webcamLayout.mode === 'vertical' && outputHeight <= outputWidth
+    ? { ...webcamLayout, mode: 'overlay' as const }
+    : webcamLayout
   const baseInset = Math.min(outputWidth, outputHeight) * 0.02
-  const sidebarWidth = availableWidth * (webcamLayout.webcamWidthPercent / 100)
+  const sidebarWidth = availableWidth * (effectiveLayout.webcamWidthPercent / 100)
   const hasFramePadding = state.frameStyles.padding > 0
   const gap = hasFramePadding ? baseInset : 0
-  const sidebarOnLeft = webcamLayout.side === 'left'
+  const sidebarOnLeft = effectiveLayout.side === 'left'
   const availableArea: Rect = {
     x: outputWidth * (state.frameStyles.padding / 100),
     y: outputHeight * (state.frameStyles.padding / 100),
@@ -512,7 +534,7 @@ const resolveLayoutConfig = ({
     height: availableHeight,
   }
 
-  if (webcamLayout.mode === 'overlay') {
+  if (effectiveLayout.mode === 'overlay') {
     return {
       mode: 'overlay',
       desktopConfig: frameConfig,
@@ -524,6 +546,30 @@ const resolveLayoutConfig = ({
         outputWidth,
         outputHeight,
       }),
+      cameraFlip: webcamStyles.isFlipped,
+    }
+  }
+
+  if (effectiveLayout.mode === 'vertical') {
+    const cameraWidth = availableArea.width
+    const cameraHeight = Math.min(availableArea.height * 0.38, cameraWidth / (16 / 9))
+    const position = webcamPosition.pos
+    const cameraY =
+      position === 'top-center' || position === 'top-left' || position === 'top-right'
+        ? availableArea.y
+        : position === 'center-center' || position === 'left-center' || position === 'right-center'
+          ? availableArea.y + (availableArea.height - cameraHeight) / 2
+          : availableArea.y + availableArea.height - cameraHeight
+    const cameraStyles: WebcamStyles = { ...webcamStyles, shape: 'rectangle' }
+
+    return {
+      mode: 'vertical',
+      desktopConfig: frameConfig,
+      cameraConfig: createStyledCameraConfig(
+        { x: availableArea.x, y: cameraY, width: cameraWidth, height: cameraHeight },
+        cameraStyles,
+        1,
+      ),
       cameraFlip: webcamStyles.isFlipped,
     }
   }
@@ -558,7 +604,7 @@ const resolveLayoutConfig = ({
 
   const desktopRect = fitRectWithinBounds(desktopArea, state.videoDimensions.width / state.videoDimensions.height)
 
-  if (webcamLayout.mode === 'side-by-side') {
+  if (effectiveLayout.mode === 'side-by-side') {
     const cameraBounds = hasFramePadding ? insetRect(sidebarArea, baseInset * 0.75, baseInset * 0.75) : sidebarArea
     const fittedCameraRect = fitRectWithinBounds(cameraBounds, getWebcamAspectRatio(webcamStyles.shape))
     const cameraRect: Rect = {
@@ -567,7 +613,14 @@ const resolveLayoutConfig = ({
     }
     return {
       mode: 'side-by-side',
-      desktopConfig: createFrameConfig(desktopRect, state.frameStyles, 0),
+      desktopConfig: createFrameConfig(
+        desktopRect,
+        state.frameStyles,
+        0,
+        outputWidth,
+        outputHeight,
+        state.aspectRatio === '9:16',
+      ),
       cameraConfig: createStyledCameraConfig(cameraRect, webcamStyles, 1),
       cameraFlip: webcamStyles.isFlipped,
     }
@@ -1000,6 +1053,9 @@ export const drawScene = (
     },
     frameStyles,
     0,
+    outputWidth,
+    outputHeight,
+    state.aspectRatio === '9:16',
   )
   const mainRectConfig = activeMainScreenPropertiesRegion
     ? applyTemporalTransitionToRect(

@@ -69,6 +69,9 @@ export const captureTemporalMainScreenProperties = (styles: FrameStyles): Tempor
   shadowColor: styles.shadowColor,
   borderWidth: styles.borderWidth,
   borderColor: styles.borderColor,
+  portraitScreenZoom: styles.portraitScreenZoom ?? 1,
+  portraitScreenPanX: styles.portraitScreenPanX ?? 0,
+  portraitScreenPanY: styles.portraitScreenPanY ?? 0,
 })
 
 export const getTemporalPropertiesProgress = (region: TemporalPropertiesRegion, currentTime: number): number => {
@@ -95,6 +98,9 @@ export const resolveTemporalFrameStyles = (
   shadowColor: interpolateColor(base.shadowColor, properties.shadowColor, progress),
   borderWidth: lerp(base.borderWidth, properties.borderWidth, progress),
   borderColor: interpolateColor(base.borderColor, properties.borderColor, progress),
+  portraitScreenZoom: lerp(base.portraitScreenZoom ?? 1, properties.portraitScreenZoom ?? 1, progress),
+  portraitScreenPanX: lerp(base.portraitScreenPanX ?? 0, properties.portraitScreenPanX ?? 0, progress),
+  portraitScreenPanY: lerp(base.portraitScreenPanY ?? 0, properties.portraitScreenPanY ?? 0, progress),
 })
 
 export const resolveTemporalWebcamProperties = (

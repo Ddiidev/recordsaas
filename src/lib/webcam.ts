@@ -52,7 +52,11 @@ export const normalizeWebcamCrop = (
 }
 
 export const normalizeWebcamLayoutMode = (mode: unknown): WebcamLayoutMode =>
-  mode === 'side-by-side' || mode === 'floating-sidebar' ? 'side-by-side' : 'overlay'
+  mode === 'vertical'
+    ? 'vertical'
+    : mode === 'side-by-side' || mode === 'floating-sidebar'
+      ? 'side-by-side'
+      : 'overlay'
 
 export const isWebcamShape = (shape: unknown): shape is WebcamShape =>
   shape === 'circle' || shape === 'square' || shape === 'rectangle' || shape === 'phone'

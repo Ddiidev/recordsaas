@@ -161,6 +161,12 @@ const layoutModes: Array<{
     description: 'Tela e webcam dividem o frame',
     icon: <SplitView className="h-5 w-5" />,
   },
+  {
+    mode: 'vertical',
+    label: 'Vertical',
+    description: 'Webcam em faixa larga no vídeo vertical',
+    icon: <SplitView className="h-5 w-5 rotate-90" />,
+  },
 ]
 
 const shapeOptions = [
@@ -199,7 +205,9 @@ export function CameraSettingsControls({
   setWebcamPosition,
   updateWebcamStyle,
 }: CameraSettingsControlsProps) {
+  const aspectRatio = useEditorStore((state) => state.aspectRatio)
   const isOverlayLayout = webcamLayout.mode === 'overlay'
+  const isVerticalLayout = webcamLayout.mode === 'vertical'
   const isCircle = webcamStyles.shape === 'circle'
   const screenWidthPercent = 100 - webcamLayout.webcamWidthPercent
   const webcamSourceTime = Math.max(
@@ -222,6 +230,7 @@ export function CameraSettingsControls({
     { pos: 'top-right', classes: 'top-2 right-2' },
     { pos: 'left-center', classes: 'top-1/2 -translate-y-1/2 left-2' },
     { pos: 'right-center', classes: 'top-1/2 -translate-y-1/2 right-2' },
+    { pos: 'center-center', classes: 'top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2' },
     { pos: 'bottom-left', classes: 'bottom-2 left-2' },
     { pos: 'bottom-center', classes: 'bottom-2 left-1/2 -translate-x-1/2' },
     { pos: 'bottom-right', classes: 'bottom-2 right-2' },
@@ -260,7 +269,9 @@ export function CameraSettingsControls({
       scaleOnZoom: DEFAULTS.CAMERA.STYLE.SCALE_ON_ZOOM.defaultValue,
       smartPosition: DEFAULTS.CAMERA.SMART_POSITION.ENABLED.defaultValue,
     })
-    setWebcamPosition({ pos: DEFAULTS.CAMERA.PLACEMENT.POSITION.defaultValue as WebcamPosition['pos'] })
+    setWebcamPosition({
+      pos: (isVerticalLayout ? 'bottom-center' : DEFAULTS.CAMERA.PLACEMENT.POSITION.defaultValue) as WebcamPosition['pos'],
+    })
   }
 
   const resetCrop = () => updateWebcamStyle({ crop: normalizeWebcamCrop(null) })
@@ -294,7 +305,11 @@ export function CameraSettingsControls({
       >
         <div className="space-y-6">
           <div className="grid grid-cols-2 gap-2">
-            {layoutModes.map(({ mode, label, description, icon }) => (
+            {layoutModes
+              .filter(({ mode }) => {
+                return aspectRatio === '9:16' || mode !== 'vertical'
+              })
+              .map(({ mode, label, description, icon }) => (
               <Button
                 key={mode}
                 variant="ghost"
@@ -307,10 +322,10 @@ export function CameraSettingsControls({
                 </span>
                 <span className="mt-1 block w-full text-xs leading-relaxed text-muted-foreground">{description}</span>
               </Button>
-            ))}
+              ))}
           </div>
 
-          {!isOverlayLayout && (
+          {!isOverlayLayout && !isVerticalLayout && (
             <>
               <div className="grid grid-cols-2 gap-2">
                 {(['left', 'right'] as const).map((side) => (
@@ -345,15 +360,18 @@ export function CameraSettingsControls({
           <div className="rounded-lg border border-border/70 bg-muted/30 p-3 text-xs text-muted-foreground">
             {isOverlayLayout
               ? 'Overlay keeps smart position, size, and zoom behavior.'
-              : 'Side-by-side keeps style and effects active, and swap expands the webcam while hiding the screen.'}
+              : isVerticalLayout
+                ? 'The camera spans the portrait frame. Crop, corner radius, border, and shadow stay active.'
+                : 'Side-by-side keeps style and effects active, and swap expands the webcam while hiding the screen.'}
           </div>
         </div>
       </Collapse>
 
       <Collapse title="Style" description="Change shape, border, and orientation" icon={<Photo />} onReset={resetStyle}>
         <div className="space-y-6">
-          <div className="grid grid-cols-2 gap-2">
-            {shapeOptions.map(({ shape, label, icon }) => (
+          {!isVerticalLayout && (
+            <div className="grid grid-cols-2 gap-2">
+              {shapeOptions.map(({ shape, label, icon }) => (
               <Button
                 key={shape}
                 variant="ghost"
@@ -365,8 +383,9 @@ export function CameraSettingsControls({
                   <span className="text-xs font-medium">{label}</span>
                 </div>
               </Button>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
 
           <ValueSlider
             label="Corner Radius"
@@ -501,6 +520,31 @@ export function CameraSettingsControls({
                   </button>
                 ))}
               </div>
+            </div>
+          </div>
+        ) : isVerticalLayout ? (
+          <div className="space-y-3">
+            <label className="text-sm font-medium text-sidebar-foreground">Position</label>
+            <div className="relative mx-auto aspect-[9/16] max-h-72 w-32 rounded-lg border border-border bg-muted/50 p-2">
+              {positions
+                .filter(({ pos }) => pos === 'top-center' || pos === 'center-center' || pos === 'bottom-center')
+                .map(({ pos, classes }) => (
+                  <button
+                    key={pos}
+                    onClick={() => setWebcamPosition({ pos })}
+                    className={cn('absolute flex h-8 w-8 items-center justify-center rounded-lg transition-all hover:bg-accent', classes)}
+                    aria-label={pos}
+                  >
+                    <div
+                      className={cn(
+                        'h-4 w-4 rounded-md border-2',
+                        webcamPosition.pos === pos
+                          ? 'border-primary bg-primary'
+                          : 'border-muted-foreground/50 bg-transparent',
+                      )}
+                    />
+                  </button>
+                ))}
             </div>
           </div>
         ) : (

@@ -1,4 +1,4 @@
-import { WALLPAPERS } from '../../lib/constants'
+import { DEFAULTS, WALLPAPERS } from '../../lib/constants'
 import type { FrameState, FrameActions, Slice } from '../../types'
 import type { AspectRatio, FrameStyles } from '../../types'
 
@@ -17,6 +17,9 @@ export const initialFrameState: FrameState = {
     shadowColor: 'rgba(0, 0, 0, 0.8)',
     borderWidth: 4,
     borderColor: 'rgba(255, 255, 255, 0.2)',
+    portraitScreenZoom: 1,
+    portraitScreenPanX: 0,
+    portraitScreenPanY: 0,
   },
   aspectRatio: '16:9' as AspectRatio,
 }
@@ -76,6 +79,14 @@ export const createFrameSlice: Slice<FrameState, FrameActions> = (set, get) => (
   setAspectRatio: (ratio) => {
     set((state) => {
       state.aspectRatio = ratio
+      if (ratio !== '9:16' && state.webcamLayout.mode === 'vertical') {
+        state.webcamLayout.mode = 'overlay'
+        if (state.webcamPosition.pos === 'center-center') {
+          state.webcamPosition = {
+            pos: DEFAULTS.CAMERA.PLACEMENT.POSITION.defaultValue as typeof state.webcamPosition.pos,
+          }
+        }
+      }
       recalculateCanvasDimensions(state)
     })
     get()._ensureActivePresetIsWritable()

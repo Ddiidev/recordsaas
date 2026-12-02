@@ -4,7 +4,7 @@ import { ColorPicker } from '../../ui/color-picker'
 import { Slider } from '../../ui/slider'
 import { Collapse } from '../../ui/collapse'
 import { rgbaToHexAlpha, hexToRgb } from '../../../lib/utils'
-import { BoxPadding, Shadow, BorderAll } from '@icons'
+import { BoxPadding, Shadow, BorderAll, ZoomIn } from '@icons'
 import { DEFAULTS } from '../../../lib/constants'
 import type { FrameStyles } from '../../../types'
 
@@ -18,6 +18,9 @@ type FrameEffectsUpdate = Pick<
   | 'shadowColor'
   | 'borderWidth'
   | 'borderColor'
+  | 'portraitScreenZoom'
+  | 'portraitScreenPanX'
+  | 'portraitScreenPanY'
 >
 
 interface FrameEffectsSettingsProps {
@@ -30,6 +33,7 @@ export function FrameEffectsSettings({
   onUpdateFrameStyle,
 }: FrameEffectsSettingsProps) {
   const { frameStyles: storeFrameStyles, updateFrameStyle: updateStoreFrameStyle } = useEditorStore()
+  const aspectRatio = useEditorStore((state) => state.aspectRatio)
   const frameStyles = providedFrameStyles ?? storeFrameStyles
   const updateFrameStyle = onUpdateFrameStyle ?? updateStoreFrameStyle
 
@@ -127,6 +131,54 @@ export function FrameEffectsSettings({
           />
         </div>
       </Collapse>
+
+      {aspectRatio === '9:16' && (
+        <Collapse
+          title="Portrait screen"
+          description="Scale and position the main screen in vertical video"
+          icon={<ZoomIn className="h-4 w-4" />}
+          defaultOpen={false}
+          onReset={() => updateFrameStyle({ portraitScreenZoom: 1, portraitScreenPanX: 0, portraitScreenPanY: 0 })}
+        >
+          <div className="space-y-4">
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between">
+                <span className="text-sm text-muted-foreground">Zoom</span>
+                <span className="text-xs font-semibold text-primary tabular-nums">
+                  {(frameStyles.portraitScreenZoom ?? 1).toFixed(1)}×
+                </span>
+              </div>
+              <Slider
+                min={1}
+                max={3}
+                step={0.1}
+                value={frameStyles.portraitScreenZoom ?? 1}
+                onChange={(value) => updateFrameStyle({ portraitScreenZoom: value })}
+              />
+            </div>
+            {(['portraitScreenPanX', 'portraitScreenPanY'] as const).map((field) => {
+              const value = frameStyles[field] ?? 0
+              return (
+                <div key={field} className="space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-sm text-muted-foreground">{field.endsWith('PanX') ? 'Pan X' : 'Pan Y'}</span>
+                    <span className="text-xs font-semibold text-primary tabular-nums">
+                      {Math.round(value * 100)}%
+                    </span>
+                  </div>
+                  <Slider
+                    min={-0.5}
+                    max={0.5}
+                    step={0.01}
+                    value={value}
+                    onChange={(nextValue) => updateFrameStyle({ [field]: nextValue })}
+                  />
+                </div>
+              )
+            })}
+          </div>
+        </Collapse>
+      )}
 
       {/* Shadow Section */}
       <Collapse

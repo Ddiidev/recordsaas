@@ -33,6 +33,12 @@ export interface FrameStyles {
   shadowColor: string
   borderWidth: number
   borderColor: string
+  /** Portrait-only scale for the main screen. Missing in legacy projects defaults to 1. */
+  portraitScreenZoom?: number
+  /** Portrait-only normalized screen offset from center, in the range -0.5 to 0.5. */
+  portraitScreenPanX?: number
+  /** Portrait-only normalized screen offset from center, in the range -0.5 to 0.5. */
+  portraitScreenPanY?: number
 }
 
 export interface CursorStyles {
@@ -240,6 +246,9 @@ export type TemporalMainScreenProperties = Pick<
   | 'borderWidth'
   | 'borderColor'
 > & {
+  portraitScreenZoom?: number
+  portraitScreenPanX?: number
+  portraitScreenPanY?: number
   /** Optional only to preserve temporal regions saved before background support. */
   background?: Background
 }
@@ -338,6 +347,7 @@ export interface WebcamPosition {
     | 'bottom-right'
     | 'left-center'
     | 'right-center'
+    | 'center-center'
 }
 
 export interface WebcamCrop {
@@ -348,7 +358,7 @@ export interface WebcamCrop {
 }
 
 export type WebcamShape = 'circle' | 'square' | 'rectangle' | 'phone'
-export type WebcamLayoutMode = 'overlay' | 'side-by-side'
+export type WebcamLayoutMode = 'overlay' | 'side-by-side' | 'vertical'
 export type WebcamLayoutSide = 'left' | 'right'
 
 export interface WebcamLayout {

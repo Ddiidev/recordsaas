@@ -652,6 +652,7 @@ const VALID_WEBCAM_POSITIONS: WebcamPosition['pos'][] = [
   'bottom-left',
   'bottom-center',
   'bottom-right',
+  'center-center',
 ]
 
 const parseWebcamLayout = (value: unknown): WebcamLayout => {

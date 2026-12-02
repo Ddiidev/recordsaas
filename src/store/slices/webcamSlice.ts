@@ -42,6 +42,15 @@ export const createWebcamSlice: Slice<WebcamState, WebcamActions> = (set, get) =
         ...state.webcamLayout,
         ...layout,
       }
+      if (state.webcamLayout.mode === 'vertical') {
+        if (!['top-center', 'center-center', 'bottom-center'].includes(state.webcamPosition.pos)) {
+          state.webcamPosition = { pos: 'bottom-center' }
+        }
+      } else if (state.webcamPosition.pos === 'center-center') {
+        state.webcamPosition = {
+          pos: DEFAULTS.CAMERA.PLACEMENT.POSITION.defaultValue as WebcamPosition['pos'],
+        }
+      }
     })
     get()._ensureActivePresetIsWritable()
     get().updateActivePreset()

@@ -208,9 +208,11 @@ export function PreviewControls() {
             <SelectContent>
               <SelectItem value="16:9">16:9 Landscape</SelectItem>
               <SelectItem value="9:16">9:16 Portrait</SelectItem>
-              <SelectItem value="4:3">4:3 Standard</SelectItem>
-              <SelectItem value="3:4">3:4 Tall</SelectItem>
-              <SelectItem value="1:1">1:1 Square</SelectItem>
+              {aspectRatio !== '16:9' && aspectRatio !== '9:16' && (
+                <SelectItem value={aspectRatio} disabled>
+                  {aspectRatio} Legacy
+                </SelectItem>
+              )}
             </SelectContent>
           </Select>
         </div>
