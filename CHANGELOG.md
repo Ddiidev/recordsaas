@@ -1,3 +1,18 @@
+# [2.9.0](https://github.com/Ddiidev/recordsaas/compare/v2.8.1...v2.9.0) (2026-12-02)
+
+
+### Bug Fixes
+
+* **logging:** resolve logs directory via Electron app.getPath('logs') ([27ddef7](https://github.com/Ddiidev/recordsaas/commit/27ddef7298b767b154d1f191c4bf29b5c26fb137))
+* **recorder:** add DirectShow JPEG fallback preview for OBS Virtual Camera ([55aac9b](https://github.com/Ddiidev/recordsaas/commit/55aac9beda64a8c5daa8775b0560c22207816f52))
+
+
+### Features
+
+* **editor:** add 9:16 portrait screen zoom/pan and vertical webcam layout ([348d147](https://github.com/Ddiidev/recordsaas/commit/348d147cabe567cfc02f6da7d146ae0e507185aa))
+* **editor:** add dynamic 0-32x speed control and apply-all confirmation ([8b3650e](https://github.com/Ddiidev/recordsaas/commit/8b3650eae3d74e926ca7d4cdc869865254e07d11))
+* **mcp:** add local MCP editor bridge and audio silence detection ([92f7b1f](https://github.com/Ddiidev/recordsaas/commit/92f7b1f3d1a6ba04e4c9d2250706a5d5313235e3))
+
 ## [2.8.1](https://github.com/Ddiidev/recordsaas/compare/v2.8.0...v2.8.1) (2026-08-24)
 
 
