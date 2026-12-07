@@ -49,14 +49,10 @@ const persistProfiles = (profiles: RecordingProfile[]) => {
 
 export function RecordingProfilesTab({
   createProfileRequestId = 0,
-  analyzeRequestId = 0,
   onCreateProfileRequestHandled,
-  onAnalyzeRequestHandled,
 }: {
   createProfileRequestId?: number
-  analyzeRequestId?: number
   onCreateProfileRequestHandled?: () => void
-  onAnalyzeRequestHandled?: () => void
 }) {
   const [profiles, setProfiles] = useState<RecordingProfile[]>([createNativeRecordingProfile()])
   const [selectedProfileId, setSelectedProfileId] = useState(NATIVE_RECORDING_PROFILE_ID)
@@ -66,7 +62,6 @@ export function RecordingProfilesTab({
   const [analysisCountdown, setAnalysisCountdown] = useState(ANALYSIS_DURATION_SECONDS)
   const [isLoaded, setIsLoaded] = useState(false)
   const handledCreateRequestIdRef = useRef(0)
-  const handledAnalyzeRequestIdRef = useRef(0)
 
   useEffect(() => {
     let isMounted = true
@@ -185,16 +180,6 @@ export function RecordingProfilesTab({
       setIsAnalyzing(false)
     }
   }, [])
-
-  useEffect(() => {
-    if (!isLoaded || analyzeRequestId <= 0 || handledAnalyzeRequestIdRef.current === analyzeRequestId) return
-    if (analysis || isAnalyzing) return
-
-    handledAnalyzeRequestIdRef.current = analyzeRequestId
-    void handleAnalyze().finally(() => {
-      onAnalyzeRequestHandled?.()
-    })
-  }, [analysis, analyzeRequestId, handleAnalyze, isAnalyzing, isLoaded, onAnalyzeRequestHandled])
 
   const handleSelectedProfileChange = (id: string) => {
     setSelectedProfileId(id)

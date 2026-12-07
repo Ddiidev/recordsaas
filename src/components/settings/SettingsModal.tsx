@@ -8,14 +8,12 @@ import {
   InfoCircleSolid,
   Keyboard,
   Settings,
-  UserCircle,
   X,
   type IconComponent,
 } from '@icons'
 import { GeneralTab } from './GeneralTab'
 import { AboutTab } from './AboutTab'
 import { ShortcutsTab } from './ShortcutsTab'
-import { AccountTab } from './AccountTab'
 import { RecordingProfilesTab } from './RecordingProfilesTab'
 import { PerformanceTab } from './PerformanceTab'
 import { McpTab } from './McpTab'
@@ -26,19 +24,16 @@ interface SettingsModalProps {
   isTransparent?: boolean
   defaultTab?: SettingsTab
   recordingProfileCreateRequestId?: number
-  recordingProfileAnalyzeRequestId?: number
   onRecordingProfileCreateRequestHandled?: () => void
-  onRecordingProfileAnalyzeRequestHandled?: () => void
 }
 
-export type SettingsTab = 'general' | 'recording' | 'performance' | 'shortcuts' | 'account' | 'mcp' | 'about'
+export type SettingsTab = 'general' | 'recording' | 'performance' | 'shortcuts' | 'mcp' | 'about'
 
 const TABS: Array<{ id: SettingsTab; label: string; icon: IconComponent; solid?: IconComponent }> = [
   { id: 'general', label: 'General', icon: Settings },
   { id: 'recording', label: 'Recording', icon: AdjustmentsHorizontal },
   { id: 'performance', label: 'Performance', icon: AdjustmentsHorizontal },
   { id: 'shortcuts', label: 'Shortcuts', icon: Keyboard },
-  { id: 'account', label: 'Account', icon: UserCircle },
   { id: 'mcp', label: 'MCP', icon: Settings },
   { id: 'about', label: 'About', icon: InfoCircle, solid: InfoCircleSolid },
 ]
@@ -49,9 +44,7 @@ export function SettingsModal({
   isTransparent = false,
   defaultTab = 'general',
   recordingProfileCreateRequestId = 0,
-  recordingProfileAnalyzeRequestId = 0,
   onRecordingProfileCreateRequestHandled,
-  onRecordingProfileAnalyzeRequestHandled,
 }: SettingsModalProps) {
   const [activeTab, setActiveTab] = useState<SettingsTab>(defaultTab)
 
@@ -71,17 +64,13 @@ export function SettingsModal({
         return (
           <RecordingProfilesTab
             createProfileRequestId={recordingProfileCreateRequestId}
-            analyzeRequestId={recordingProfileAnalyzeRequestId}
             onCreateProfileRequestHandled={onRecordingProfileCreateRequestHandled}
-            onAnalyzeRequestHandled={onRecordingProfileAnalyzeRequestHandled}
           />
         )
       case 'performance':
         return <PerformanceTab />
       case 'shortcuts':
         return <ShortcutsTab />
-      case 'account':
-        return <AccountTab />
       case 'mcp':
         return <McpTab />
       case 'about':

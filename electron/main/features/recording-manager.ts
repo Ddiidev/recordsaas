@@ -2,7 +2,8 @@
 // Contains core business logic for recording, stopping, and cleanup.
 
 import log from 'electron-log/main'
-import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from 'node:child_process'
+import { execFile, spawn, spawnSync, type ChildProcessWithoutNullStreams } from 'node:child_process'
+import { promisify } from 'node:util'
 import path from 'node:path'
 import fsPromises from 'node:fs/promises'
 import type { Dirent, Stats } from 'node:fs'
@@ -42,6 +43,7 @@ import {
 import { getScreenEncoderDefinition, getScreenEncoderStatus } from './screen-encoder'
 
 const FFMPEG_PATH = getFFmpegPath()
+const execFileAsync = promisify(execFile)
 const WINDOWS_SYSTEM_AUDIO_HELPER_PATH =
   process.platform === 'win32' ? getBinaryPath('recordsaas-system-audio.exe') : ''
 const store = new Store()
@@ -1507,36 +1509,27 @@ function normalizeWindowsSystemAudioSampleFormat(
   }
 }
 
-function probeWindowsSystemAudioHelper(
+async function probeWindowsSystemAudioHelper(
   deviceId?: string,
-): { supported: true; probe: WindowsSystemAudioProbe } | { supported: false; reason?: string } {
+): Promise<{ supported: true; probe: WindowsSystemAudioProbe } | { supported: false; reason?: string }> {
   const probeArgs = deviceId ? ['--probe', '--device-id', deviceId] : ['--probe']
-  const result = spawnSync(WINDOWS_SYSTEM_AUDIO_HELPER_PATH, probeArgs, {
-    encoding: 'utf-8',
-    timeout: 4000,
-    windowsHide: true,
-  })
-
-  if (result.error) {
+  let output: string
+  try {
+    const { stdout, stderr } = await execFileAsync(WINDOWS_SYSTEM_AUDIO_HELPER_PATH, probeArgs, {
+      timeout: 4000,
+      windowsHide: true,
+    })
+    output = stdout || stderr
+  } catch (error) {
+    const failure = error as Error & { stderr?: string; stdout?: string }
     return {
       supported: false,
-      reason: `Windows system-audio helper is unavailable: ${result.error.message}`,
-    }
-  }
-
-  if (result.status !== 0) {
-    return {
-      supported: false,
-      reason: (
-        result.stderr ||
-        result.stdout ||
-        `Windows system-audio helper exited with code ${result.status}`
-      ).trim(),
+      reason: (failure.stderr || failure.stdout || failure.message).trim(),
     }
   }
 
   try {
-    const probe = JSON.parse((result.stdout || result.stderr || '').trim()) as WindowsSystemAudioProbe
+    const probe = JSON.parse(output.trim()) as WindowsSystemAudioProbe
     if (
       typeof probe.deviceName !== 'string' ||
       typeof probe.sampleRate !== 'number' ||
@@ -1562,20 +1555,16 @@ function probeWindowsSystemAudioHelper(
   }
 }
 
-export function listWindowsAudioDevices(): WindowsAudioDevice[] {
+export async function listWindowsAudioDevices(): Promise<WindowsAudioDevice[]> {
   if (process.platform !== 'win32') return []
-  const result = spawnSync(WINDOWS_SYSTEM_AUDIO_HELPER_PATH, ['--probe-all'], {
-    encoding: 'utf-8',
-    timeout: 5000,
-    windowsHide: true,
-  })
-  if (result.error || result.status !== 0) {
-    log.warn('[SystemAudio] probe-all failed:', result.error?.message || result.stderr)
-    return []
-  }
   try {
-    return JSON.parse((result.stdout || '').trim()) as WindowsAudioDevice[]
-  } catch {
+    const { stdout } = await execFileAsync(WINDOWS_SYSTEM_AUDIO_HELPER_PATH, ['--probe-all'], {
+      timeout: 5000,
+      windowsHide: true,
+    })
+    return JSON.parse(stdout.trim()) as WindowsAudioDevice[]
+  } catch (error) {
+    log.warn('[SystemAudio] probe-all failed:', error)
     return []
   }
 }
@@ -1668,9 +1657,9 @@ type ComputerAudioCaptureConfig =
 
 type SupportedComputerAudioCaptureConfig = Extract<ComputerAudioCaptureConfig, { supported: true }>
 
-function resolveComputerAudioCaptureConfig(deviceId?: string): ComputerAudioCaptureConfig {
+async function resolveComputerAudioCaptureConfig(deviceId?: string): Promise<ComputerAudioCaptureConfig> {
   if (process.platform === 'win32') {
-    const helperProbe = probeWindowsSystemAudioHelper(deviceId)
+    const helperProbe = await probeWindowsSystemAudioHelper(deviceId)
     if (!helperProbe.supported) {
       return {
         supported: false,
@@ -1727,12 +1716,12 @@ function resolveComputerAudioCaptureConfig(deviceId?: string): ComputerAudioCapt
   }
 }
 
-export function getComputerAudioSupport(): {
+export async function getComputerAudioSupport(): Promise<{
   supported: boolean
   reason?: string
   backend?: ComputerAudioBackend | null
-} {
-  const support = resolveComputerAudioCaptureConfig()
+}> {
+  const support = await resolveComputerAudioCaptureConfig()
   if (support.supported) {
     return { supported: true, backend: support.backend }
   }
@@ -2844,7 +2833,7 @@ export async function startRecording(options: any) {
   log.info('[RecordingManager] Resolved screen encoder:', screenEncoderStatus)
 
   const computerAudioCapture = computerAudioEnabled
-    ? resolveComputerAudioCaptureConfig(options.computerAudioDeviceId)
+    ? await resolveComputerAudioCaptureConfig(options.computerAudioDeviceId)
     : null
   if (computerAudioEnabled && !computerAudioCapture?.supported) {
     dialog.showErrorBox(

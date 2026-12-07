@@ -123,14 +123,6 @@
     "asarUnpack": [
       "binaries/**"
     ],
-    "protocols": [
-      {
-        "name": "RecordSaaS",
-        "schemes": [
-          "recordsaas"
-        ]
-      }
-    ],
     "win": {
       "target": [
         "nsis"
@@ -186,5 +178,8 @@
     "directories": {
       "buildResources": "build"
     }
+  },
+  "volta": {
+    "node": "25.9.0"
   }
 }

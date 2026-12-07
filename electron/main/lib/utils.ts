@@ -96,9 +96,14 @@ export function getBundledFFmpegPath(): string {
   return getBinaryPath(binaryName)
 }
 
+let verifiedFFmpegPath: string | undefined
+
 export function getFFmpegPath(): string {
+  if (verifiedFFmpegPath) return verifiedFFmpegPath
+
   const bundledPath = getBundledFFmpegPath()
   if (isWorkingFFmpegBinary(bundledPath)) {
+    verifiedFFmpegPath = bundledPath
     return bundledPath
   }
 
@@ -107,6 +112,7 @@ export function getFFmpegPath(): string {
     log.warn(
       `[FFmpeg] Bundled binary unavailable or invalid at ${bundledPath}. Falling back to PATH binary at: ${systemFallback}`,
     )
+    verifiedFFmpegPath = systemFallback
     return systemFallback
   }
 

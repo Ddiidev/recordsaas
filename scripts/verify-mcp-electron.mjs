@@ -386,23 +386,15 @@ async function run() {
         settings: { format: 'mp4', resolution: '480p', fps: 30, quality: 'low', adaptiveRender: false },
         outputPath: path.join(sandbox, 'export.mp4'),
       }
-      const deniedJob = (await command('export.start', exportArgs)).jobId
-      const denied = await finishJob(deniedJob, 'failed')
-      assert.match(denied.error, /session|AUTH_REQUIRED/i)
-      globalThis.__mcpFixtureAuthorization = 'authorized'
       const exported = await longCommand('export.start', exportArgs)
       assert.equal(exported.success, true)
       assert.ok((await fs.stat(exportArgs.outputPath)).size > 1000)
-      globalThis.__mcpFixtureAuthorization = 'slow'
       const cancelledJob = (
         await command('export.start', { ...exportArgs, outputPath: path.join(sandbox, 'cancelled.mp4') })
       ).jobId
       await command('job.cancel', { jobId: cancelledJob })
       await finishJob(cancelledJob, 'cancelled')
-      delete globalThis.__mcpFixtureAuthorization
-      console.log(
-        '[verify-mcp] Native export/account denial passed; actual MP4 render and cancellation passed with fixture authorization (no account/credit request).',
-      )
+      console.log('[verify-mcp] Offline MP4 export and cancellation passed without account authorization.')
 
       await client.close()
       const nextPort = await freePort()

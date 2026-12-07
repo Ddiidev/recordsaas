@@ -24,30 +24,6 @@ try {
     banner: {
       js: 'import { createRequire as createMcpVerifyRequire } from "node:module"; const require = createMcpVerifyRequire(import.meta.url);',
     },
-    plugins: [
-      {
-        name: 'fixture-export-authorization',
-        setup(build) {
-          build.onLoad({ filter: /[\\/]auth-manager\.ts$/ }, async ({ path: sourcePath }) => {
-            const source = await fs.readFile(sourcePath, 'utf8')
-            const renamed = source.replace(
-              'export async function authorizeDesktopExport(',
-              'async function authorizeDesktopExportReal(',
-            )
-            assert.notEqual(renamed, source)
-            return {
-              loader: 'ts',
-              contents: `${renamed}\nexport async function authorizeDesktopExport(selection: ExportSelectionRequest) {
-              const fixtureMode = (globalThis as { __mcpFixtureAuthorization?: string }).__mcpFixtureAuthorization
-              if (!fixtureMode) return authorizeDesktopExportReal(selection)
-              if (fixtureMode === 'slow') await new Promise(resolve => setTimeout(resolve, 2000))
-              return { approved: selection, exportToken: 'local-test-fixture' }
-            }`,
-            }
-          })
-        },
-      },
-    ],
   })
   for (const phase of ['editor', 'restart']) {
     await new Promise((resolve, reject) => {

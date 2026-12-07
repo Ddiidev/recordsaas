@@ -22,8 +22,6 @@ import {
   InfoCircle as InfoCircleIcon,
   InfoCircleSolid as InfoCircleSolidIcon,
   Lock as LockIcon,
-  LogIn as LogInIcon,
-  LogOut as LogOutIcon,
   MagicWand as MagicWandIcon,
   Microphone as MicrophoneIcon,
   MicrophoneMute as MicrophoneMuteIcon,
@@ -56,7 +54,6 @@ import {
   Upload as UploadIcon,
   UploadSquareSolid as UploadSquareSolidIcon,
   Undo as UndoIcon,
-  UserCircle as UserCircleIcon,
   VideoCamera as VideoCameraIcon,
   VideoCameraOff as VideoCameraOffIcon,
   ViewGrid as ViewGridIcon,
@@ -328,9 +325,6 @@ export const Wand = withIconMotion(MagicWandIcon, 'Wand')
 export const Photo = withIconMotion(PhotoIcon, 'Photo')
 export const Phone = withIconMotion(PhoneIcon, 'Phone')
 export const BrandGithub = withIconMotion(GithubCircleIcon, 'BrandGithub')
-export const Login = withIconMotion(LogInIcon, 'Login')
-export const Logout = withIconMotion(LogOutIcon, 'Logout')
-export const UserCircle = withIconMotion(UserCircleIcon, 'UserCircle')
 export const InfoCircle = withIconMotion(InfoCircleIcon, 'InfoCircle')
 export const Keyboard = withIconMotion(KeyboardIcon, 'Keyboard')
 export const HandClick = withIconMotion(HandClickIcon, 'HandClick')

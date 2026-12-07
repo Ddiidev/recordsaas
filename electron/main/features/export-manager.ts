@@ -24,7 +24,6 @@ import { getFFmpegPath, calculateExportDimensions, getFFmpegSpawnErrorMessage } 
 import { VITE_DEV_SERVER_URL, RENDERER_DIST, PRELOAD_SCRIPT, VITE_PUBLIC } from '../lib/constants'
 import { normalizeMediaPath } from '../lib/media-url'
 import { createExportProgressWindow } from '../windows/temporary-windows'
-import { authorizeDesktopExport, type ExportSelectionRequest } from './auth-manager'
 import { audioVolumeSettingToGain, MAX_AMPLIFIED_AUDIO_GAIN } from '../../../src/lib/audio-volume'
 
 const FFMPEG_PATH = getFFmpegPath()
@@ -46,7 +45,10 @@ type LaneLike = { id: string; order: number }
 type CutLike = { startTime: number; duration: number; laneId?: string; zIndex?: number }
 type SpeedLike = { startTime: number; duration: number; speed: number; laneId?: string; zIndex?: number }
 type ExportQuality = 'low' | 'medium' | 'high' | 'ultra high'
-type NormalizedExportSettings = ExportSelectionRequest & {
+type NormalizedExportSettings = {
+  format: 'mp4' | 'gif'
+  resolution: '480p' | '576p' | '720p' | '1080p' | '2k'
+  fps: 30 | 60
   quality: ExportQuality
   adaptiveRender: boolean
   effectiveWidth?: number
@@ -147,22 +149,6 @@ const sanitizeNominalFrameRate = (value: unknown): number | null => {
   const fps = sanitizeFrameRate(value)
   if (!fps || fps < 24 || fps > 120) return null
   return fps
-}
-
-const mapHeightToExportResolution = (height: number): ExportSelectionRequest['resolution'] => {
-  if (height <= 480) return '480p'
-  if (height <= 576) return '576p'
-  if (height <= 720) return '720p'
-  if (height <= 1080) return '1080p'
-  return '2k'
-}
-
-const mapFpsToExportTier = (
-  fps: number | null,
-  fallback: ExportSelectionRequest['fps'],
-): ExportSelectionRequest['fps'] => {
-  if (!fps) return fallback
-  return fps > 30.5 ? 60 : 30
 }
 
 const readSourceVideoInfo = async (videoPath: string | null | undefined): Promise<SourceVideoInfo | null> => {
@@ -1387,9 +1373,9 @@ export async function startExport(event: IpcMainInvokeEvent, { projectState, exp
 
   showExportProgressWindow()
   createExportTray()
-  appState.currentExportProgress = { progress: 0, stage: 'Authorizing export...', exportSessionId }
+  appState.currentExportProgress = { progress: 0, stage: 'Preparing export...', exportSessionId }
   log.info(`${sessionLogPrefix}[Progress] Initialized current export progress state.`, appState.currentExportProgress)
-  sendProgressUpdate(0, 'Authorizing export...', true, 'startup')
+  sendProgressUpdate(0, 'Preparing export...', true, 'startup')
   if (!editorWindow.isDestroyed()) {
     editorWindow.setSkipTaskbar(true)
     editorWindow.hide()
@@ -1433,43 +1419,7 @@ export async function startExport(event: IpcMainInvokeEvent, { projectState, exp
     )
   }
 
-  let normalizedExportSettings: NormalizedExportSettings = requestedExportSettings
-  try {
-    const authorizationSelection: ExportSelectionRequest = requestedExportSettings.adaptiveRender
-      ? {
-          format: requestedExportSettings.format,
-          resolution: mapHeightToExportResolution(
-            requestedExportSettings.effectiveHeight || projectState.videoDimensions?.height || 720,
-          ),
-          fps: mapFpsToExportTier(requestedExportSettings.effectiveFps ?? null, requestedExportSettings.fps),
-        }
-      : {
-          format: requestedExportSettings.format,
-          resolution: requestedExportSettings.resolution,
-          fps: requestedExportSettings.fps,
-        }
-    const authorizedExport = await authorizeDesktopExport({
-      format: authorizationSelection.format,
-      resolution: authorizationSelection.resolution,
-      fps: authorizationSelection.fps,
-    })
-
-    if (exportCompleted) return
-
-    normalizedExportSettings = {
-      ...requestedExportSettings,
-      format: authorizedExport.approved.format,
-      resolution: requestedExportSettings.adaptiveRender
-        ? requestedExportSettings.resolution
-        : authorizedExport.approved.resolution,
-      fps: requestedExportSettings.adaptiveRender ? requestedExportSettings.fps : authorizedExport.approved.fps,
-    }
-  } catch (error) {
-    if (exportCompleted) return
-    cleanupExportUi()
-    cleanupListeners()
-    throw error
-  }
+  const normalizedExportSettings: NormalizedExportSettings = requestedExportSettings
 
   const createAndLoadRenderWorker = () => {
     closeRenderWorker()

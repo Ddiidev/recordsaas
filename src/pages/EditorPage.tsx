@@ -359,7 +359,7 @@ export function EditorPage() {
         startExport: async (settings, outputPath, jobId) => {
           if (isExporting || activeMcpExportJobRef.current) throw new Error('An export is already running.')
           activeMcpExportJobRef.current = jobId
-          void startExport(settings, outputPath, false).catch((error: unknown) => {
+          void startExport(settings, outputPath).catch((error: unknown) => {
             window.electronAPI.reportMcpJobUpdate({ jobId, error: error instanceof Error ? error.message : String(error) })
             activeMcpExportJobRef.current = null
           })

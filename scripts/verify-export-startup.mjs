@@ -78,9 +78,8 @@ if (rendererSource.includes('readFileBuffer')) {
 }
 
 const registerCancel = indexOf("ipcMain.once('export:cancel', cancellationHandler)")
-const firstProgress = indexOf("sendProgressUpdate(0, 'Authorizing export...', true")
+const firstProgress = indexOf("sendProgressUpdate(0, 'Preparing export...', true")
 const outputDirectoryPreparation = indexOf('const outputDir = path.dirname(outputPath)')
-const authorizeExport = indexOf('await authorizeDesktopExport')
 const prepareAudioProgress = indexOf("sendProgressUpdate(2, 'Preparing audio...', true")
 const reuseOriginalAudio = indexOf('Reusing original recording audio; no recording audio edits detected.')
 const processRecordingAudio = indexOf('const processedRecordingPath = await renderProcessedAudioFile(')
@@ -90,8 +89,7 @@ const workerLoad = lastIndexOf('createAndLoadRenderWorker()')
 
 assertBefore('cancel registration', registerCancel, 'first progress event', firstProgress)
 assertBefore('first progress event', firstProgress, 'output directory preparation', outputDirectoryPreparation)
-assertBefore('first progress event', firstProgress, 'authorization', authorizeExport)
-assertBefore('authorization', authorizeExport, 'audio preparation', prepareAudioProgress)
+assertBefore('first progress event', firstProgress, 'audio preparation', prepareAudioProgress)
 assertBefore('audio preparation', prepareAudioProgress, 'main FFmpeg spawn', mainFfmpegSpawn)
 assertBefore(
   'recording audio fast path',

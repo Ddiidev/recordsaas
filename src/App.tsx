@@ -1,10 +1,11 @@
-import { useState, useEffect } from 'react'
+import { lazy, Suspense, useState, useEffect } from 'react'
 import { IconoirProvider } from 'iconoir-react'
 import { useShallow } from 'zustand/react/shallow'
-import { EditorPage } from './pages/EditorPage'
 import { RecorderPage } from './pages/RecorderPage'
-import { RendererPage } from './pages/RendererPage'
 import { useEditorStore } from './store/editorStore'
+
+const EditorPage = lazy(() => import('./pages/EditorPage').then(({ EditorPage }) => ({ default: EditorPage })))
+const RendererPage = lazy(() => import('./pages/RendererPage').then(({ RendererPage }) => ({ default: RendererPage })))
 
 function App() {
   const [route, setRoute] = useState(window.location.hash)
@@ -69,17 +70,15 @@ function App() {
     }
   }, [])
 
-  let content = <RecorderPage />
+  const Page = route.startsWith('#renderer') ? RendererPage : route.startsWith('#editor') ? EditorPage : RecorderPage
 
-  if (route.startsWith('#renderer')) {
-    content = <RendererPage />
-  } else if (route.startsWith('#editor')) {
-    content = <EditorPage />
-  } else if (route.startsWith('#recorder')) {
-    content = <RecorderPage />
-  }
-
-  return <IconoirProvider iconProps={{ width: '1em', height: '1em', strokeWidth: 1.85 }}>{content}</IconoirProvider>
+  return (
+    <IconoirProvider iconProps={{ width: '1em', height: '1em', strokeWidth: 1.85 }}>
+      <Suspense fallback={null}>
+        <Page />
+      </Suspense>
+    </IconoirProvider>
+  )
 }
 
 export default App

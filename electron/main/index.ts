@@ -12,7 +12,6 @@ import { logRuntimeDiagnostics, setupLogging } from './lib/logging'
 import { resolveMediaRequestPath } from './lib/media-url'
 import { registerIpcHandlers } from './ipc'
 import { createRecorderWindow } from './windows/recorder-window'
-import { handleAuthDeepLinkUrl } from './features/auth-manager'
 import { onAppQuit, startRecording, loadVideoFromFile } from './features/recording-manager'
 import { initializeMouseTrackerDependencies } from './features/mouse-tracker'
 import { appState } from './state'
@@ -45,22 +44,6 @@ if (store.get('general.forceHighPerformanceGpu', false)) {
   app.commandLine.appendSwitch('force_high_performance_gpu', 'true')
 }
 
-function getDeepLinkFromArgv(argv: string[]): string | null {
-  return argv.find((arg) => arg.startsWith('recordsaas://')) || null
-}
-
-function registerCustomProtocolClient() {
-  if (process.defaultApp) {
-    if (process.argv.length >= 2) {
-      app.setAsDefaultProtocolClient('recordsaas', process.execPath, [path.resolve(process.argv[1])])
-    }
-    return
-  }
-
-  app.setAsDefaultProtocolClient('recordsaas')
-}
-
-let pendingDeepLinkUrl: string | null = process.platform === 'darwin' ? null : getDeepLinkFromArgv(process.argv)
 const loggedMediaRequestPaths = new Set<string>()
 
 type ByteRange = {
@@ -176,11 +159,7 @@ const hasSingleInstanceLock = app.requestSingleInstanceLock()
 if (!hasSingleInstanceLock) {
   app.quit()
 } else {
-  app.on('second-instance', (_event, argv) => {
-    const deepLinkUrl = getDeepLinkFromArgv(argv)
-    if (deepLinkUrl) {
-      void handleAuthDeepLinkUrl(deepLinkUrl)
-    }
+  app.on('second-instance', () => {
 
     if (appState.recorderWin && !appState.recorderWin.isDestroyed()) {
       if (appState.recorderWin.isMinimized()) {
@@ -196,16 +175,6 @@ if (!hasSingleInstanceLock) {
   })
 }
 
-app.on('open-url', (event, url) => {
-  event.preventDefault()
-  if (app.isReady()) {
-    void handleAuthDeepLinkUrl(url)
-    return
-  }
-
-  pendingDeepLinkUrl = url
-})
-
 // --- App Lifecycle Events ---
 app.on('window-all-closed', () => {
   log.info('[App] All windows closed. Quitting.')
@@ -220,7 +189,7 @@ app.on('activate', () => {
   }
 })
 
-app.whenReady().then(async () => {
+app.whenReady().then(() => {
   log.info('[App] Ready. Initializing...')
   void logRuntimeDiagnostics()
   const exportExperimentLogPath = prepareExportExperimentLog()
@@ -229,8 +198,6 @@ app.whenReady().then(async () => {
   } else {
     log.warn('[ExportExperiment] Could not prepare diagnostics log.')
   }
-  registerCustomProtocolClient()
-
   // Set Dock Menu on macOS
   if (process.platform === 'darwin') {
     const dockMenu = Menu.buildFromTemplate([
@@ -312,12 +279,6 @@ app.whenReady().then(async () => {
 
   registerIpcHandlers()
   registerMcpServerExit()
-  await initializeMcpServer()
   createRecorderWindow()
-
-  if (pendingDeepLinkUrl) {
-    const deepLinkUrl = pendingDeepLinkUrl
-    pendingDeepLinkUrl = null
-    void handleAuthDeepLinkUrl(deepLinkUrl)
-  }
+  void initializeMcpServer().catch((error) => log.error('[MCP] Startup failed:', error))
 })

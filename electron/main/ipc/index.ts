@@ -1,7 +1,6 @@
 import { ipcMain, type IpcMainInvokeEvent, type IpcMainEvent } from 'electron'
 import * as appHandlers from './handlers/app'
 import * as audioWaveformHandlers from './handlers/audio-waveform'
-import * as authHandlers from './handlers/auth'
 import * as desktopHandlers from './handlers/desktop'
 import * as exportHandlers from './handlers/export'
 import * as fsHandlers from './handlers/file-system'
@@ -66,11 +65,6 @@ export function registerIpcHandlers() {
   ipcMain.on('window:update-title-bar-overlay', appHandlers.updateTitleBarOverlay)
   ipcMain.on('export-progress:set-collapsed', appHandlers.setExportProgressCollapsed)
   ipcMain.handle('export-progress:get-state', appHandlers.handleGetExportProgressState)
-
-  // Auth
-  ipcMain.handle('auth:get-session', authHandlers.handleAuthGetSession)
-  ipcMain.handle('auth:start-login', authHandlers.handleAuthStartLogin)
-  ipcMain.handle('auth:logout', authHandlers.handleAuthLogout)
 
   // Desktop
   ipcMain.handle('desktop:get-displays', desktopHandlers.getDisplays)

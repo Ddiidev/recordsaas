@@ -17,7 +17,6 @@ import {
   MicrophoneSolid,
   Square,
   Settings,
-  UserCircle,
   Volume,
 } from '@icons'
 import { Button } from '../components/ui/button'
@@ -29,7 +28,6 @@ import { useDeviceManager } from '../hooks/useDeviceManager'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../components/ui/tooltip'
 import { isLinuxCursorScaleOption, RECORDER_WINDOW_SIZES } from '../lib/recorder-window'
 import { cn } from '../lib/utils'
-import type { AuthSession } from '../types/auth'
 import { HIDE_GENERIC_ENCODER_WARNING_SETTING_KEY, type ScreenEncoderStatus } from '../types/screen-encoder'
 import {
   NATIVE_RECORDING_ANALYSIS_SETTING_KEY,
@@ -55,16 +53,6 @@ const WEBCAM_PREVIEW_CONSTRAINTS: MediaTrackConstraints = {
   width: { ideal: 1280 },
   height: { ideal: 720 },
   frameRate: { ideal: 30 },
-}
-
-const EMPTY_AUTH_SESSION: AuthSession = {
-  user: null,
-  license: null,
-  credits: null,
-  sessionToken: null,
-  entitlementToken: null,
-  isAuthenticated: false,
-  status: 'free',
 }
 
 const isPreparationCountdownOption = (value: number): value is (typeof PREPARATION_COUNTDOWN_OPTIONS)[number] =>
@@ -97,7 +85,6 @@ export function RecorderPage() {
   const [isSettingsModalOpen, setSettingsModalOpen] = useState(false)
   const [isImportProjectModalOpen, setImportProjectModalOpen] = useState(false)
   const [recordingProfileCreateRequestId, setRecordingProfileCreateRequestId] = useState(0)
-  const [recordingProfileAnalyzeRequestId, setRecordingProfileAnalyzeRequestId] = useState(0)
   const [toolbarSelectOpenStates, setToolbarSelectOpenStates] = useState<
     Record<ToolbarSelectKey | 'systemAudio', boolean>
   >({
@@ -112,7 +99,6 @@ export function RecorderPage() {
     DEFAULT_PREPARATION_COUNTDOWN_SECONDS,
   )
   const [preparationSecondsLeft, setPreparationSecondsLeft] = useState<number | null>(null)
-  const [authSession, setAuthSession] = useState<AuthSession>(EMPTY_AUTH_SESSION)
   const [recordingProfiles, setRecordingProfiles] = useState<RecordingProfile[]>(normalizeRecordingProfiles(null))
   const [selectedRecordingProfileId, setSelectedRecordingProfileId] = useState<string>(NATIVE_RECORDING_PROFILE_ID)
   const [appVersion, setAppVersion] = useState<string>('')
@@ -121,13 +107,21 @@ export function RecorderPage() {
   const [useFfmpegWebcamPreview, setUseFfmpegWebcamPreview] = useState(false)
   const [ffmpegWebcamPreviewUrl, setFfmpegWebcamPreviewUrl] = useState<string | null>(null)
 
-  const { platform, webcams, mics, windowsAudioDevices, isInitializing, reload: reloadDevices } = useDeviceManager()
+  const {
+    platform,
+    webcams,
+    mics,
+    windowsAudioDevices,
+    isInitializing: areDevicesLoading,
+    reload: reloadDevices,
+  } = useDeviceManager()
+  const [hasLoadedRecorderSettings, setHasLoadedRecorderSettings] = useState(false)
+  const isInitializing = areDevicesLoading || (platform !== null && !hasLoadedRecorderSettings)
   const webcamPreviewRef = useRef<HTMLVideoElement>(null)
   const webcamStreamRef = useRef<MediaStream | null>(null)
   const webcamPreviewRequestIdRef = useRef(0)
   const webcamPreviewStartRef = useRef<Promise<void>>(Promise.resolve())
   const preparationCountdownIntervalRef = useRef<number | null>(null)
-  const hasRequestedInitialRecordingAnalysisRef = useRef(false)
   const encoderWarningResolverRef = useRef<((decision: EncoderWarningDecision) => void) | null>(null)
 
   const [encoderWarningStatus, setEncoderWarningStatus] = useState<ScreenEncoderStatus | null>(null)
@@ -142,12 +136,6 @@ export function RecorderPage() {
       : isWebcamPreviewVisible
         ? 'preview'
         : 'toolbar'
-  const accountTooltip = useMemo(() => {
-    if (authSession.isAuthenticated) {
-      return authSession.user?.name || authSession.user?.email || 'Logged in'
-    }
-    return 'Not logged in'
-  }, [authSession.isAuthenticated, authSession.user?.email, authSession.user?.name])
   const computerAudioTooltip = useMemo(() => {
     if (platform === 'darwin') {
       return 'Not yet implemented on macOS. It will be implemented soon.'
@@ -168,16 +156,6 @@ export function RecorderPage() {
     }
   }, [platform])
 
-  const loadAuthSession = useCallback(async () => {
-    try {
-      const session = await window.electronAPI.getAuthSession()
-      setAuthSession(session)
-    } catch (error) {
-      console.error('Failed to load desktop auth session:', error)
-      setAuthSession(EMPTY_AUTH_SESSION)
-    }
-  }, [])
-
   const loadRecordingProfiles = useCallback(async () => {
     try {
       const [storedProfiles, selectedId, analysis] = await Promise.all([
@@ -192,12 +170,6 @@ export function RecorderPage() {
       setSelectedRecordingProfileId(
         normalized.some((profile) => profile.id === selectedId) ? selectedId : NATIVE_RECORDING_PROFILE_ID,
       )
-      if (!validAnalysis && !hasRequestedInitialRecordingAnalysisRef.current) {
-        hasRequestedInitialRecordingAnalysisRef.current = true
-        setSettingsDefaultTab('recording')
-        setSettingsModalOpen(true)
-        setRecordingProfileAnalyzeRequestId((current) => current + 1)
-      }
     } catch (error) {
       console.error('Failed to load recording profiles:', error)
       setRecordingProfiles(normalizeRecordingProfiles(null))
@@ -239,21 +211,6 @@ export function RecorderPage() {
     keepRecorderMouseInteractive()
     setSettingsDefaultTab('general')
     setSettingsModalOpen(true)
-  }
-
-  const handleOpenAccount = async () => {
-    if (authSession.isAuthenticated) {
-      keepRecorderMouseInteractive()
-      setSettingsDefaultTab('account')
-      setSettingsModalOpen(true)
-      return
-    }
-
-    try {
-      await window.electronAPI.startAuthLogin()
-    } catch (error) {
-      console.error('Failed to start desktop login flow:', error)
-    }
   }
 
   const handleSettingsClose = () => {
@@ -331,7 +288,7 @@ export function RecorderPage() {
         console.error('Failed to initialize recorder settings:', error)
       }
     }
-    void initialize().then(() => loadRecordingProfiles())
+    void Promise.all([initialize(), loadRecordingProfiles()]).then(() => setHasLoadedRecorderSettings(true))
   }, [loadRecordingProfiles, platform]) // Depend on platform to ensure correct logic is applied
 
   // Effect to validate saved settings against available devices after initialization
@@ -380,26 +337,6 @@ export function RecorderPage() {
       cleanupTakeMarked()
     }
   }, [reloadDevices])
-
-  useEffect(() => {
-    void loadAuthSession()
-
-    const cleanupSessionUpdates = window.electronAPI.onAuthSessionUpdated((session) => {
-      setAuthSession(session)
-    })
-
-    const cleanupDeepLink = window.electronAPI.onAuthDeepLink((payload) => {
-      if (payload.status === 'error') {
-        console.error('Desktop login deep-link error:', payload.error || payload.rawUrl)
-      }
-      void loadAuthSession()
-    })
-
-    return () => {
-      cleanupSessionUpdates()
-      cleanupDeepLink()
-    }
-  }, [loadAuthSession])
 
   useEffect(() => {
     window.electronAPI
@@ -928,6 +865,7 @@ export function RecorderPage() {
                     <Button
                       onClick={handleStart}
                       disabled={isInitializing || actionInProgress !== 'none'}
+                      aria-label="Record Screen"
                       size="icon"
                       className="icon-hover h-8 w-8 rounded-md shadow-lg"
                     >
@@ -943,7 +881,8 @@ export function RecorderPage() {
                 <TooltipTrigger asChild>
                   <Button
                     onClick={handleImportProject}
-                    disabled={isInitializing || actionInProgress !== 'none' || isRecording}
+                    disabled={actionInProgress !== 'none' || isRecording}
+                    aria-label="Import Project"
                     variant="secondary"
                     size="icon"
                     className="icon-hover h-8 w-8 rounded-md shadow-lg"
@@ -972,13 +911,14 @@ export function RecorderPage() {
 
             <div className="w-px h-6 bg-border/50" />
 
-            {/* Settings & Account */}
+            {/* Settings */}
             <div className="flex items-center gap-1" style={{ WebkitAppRegion: 'no-drag' }}>
               <Tooltip>
                 <TooltipTrigger asChild>
                   <Button
                     onClick={handleOpenSettings}
-                    disabled={isInitializing || actionInProgress !== 'none' || isRecording}
+                    disabled={actionInProgress !== 'none' || isRecording}
+                    aria-label="Settings"
                     variant="secondary"
                     size="icon"
                     className="icon-hover h-7 w-7 rounded-md"
@@ -988,33 +928,6 @@ export function RecorderPage() {
                 </TooltipTrigger>
                 <TooltipContent side="bottom" sideOffset={8} className="px-3 py-1.5 text-xs font-medium rounded-md">
                   Settings
-                </TooltipContent>
-              </Tooltip>
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button
-                    onClick={() => {
-                      void handleOpenAccount()
-                    }}
-                    disabled={isInitializing || actionInProgress !== 'none' || isRecording}
-                    variant="secondary"
-                    size="icon"
-                    className="icon-hover h-7 w-7 cursor-pointer overflow-hidden rounded-lg border border-emerald-500/50 bg-background p-0 hover:bg-background"
-                  >
-                    {authSession.user?.picture ? (
-                      <img
-                        src={authSession.user.picture}
-                        alt={accountTooltip}
-                        referrerPolicy="no-referrer"
-                        className="h-full w-full rounded-[inherit] object-cover"
-                      />
-                    ) : (
-                      <UserCircle size={16} className="text-muted-foreground" />
-                    )}
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent side="bottom" sideOffset={8} className="px-3 py-1.5 text-xs font-medium rounded-md">
-                  {accountTooltip}
                 </TooltipContent>
               </Tooltip>
             </div>
@@ -1291,12 +1204,7 @@ export function RecorderPage() {
         isTransparent
         defaultTab={settingsDefaultTab}
         recordingProfileCreateRequestId={recordingProfileCreateRequestId}
-        recordingProfileAnalyzeRequestId={recordingProfileAnalyzeRequestId}
         onRecordingProfileCreateRequestHandled={() => setRecordingProfileCreateRequestId(0)}
-        onRecordingProfileAnalyzeRequestHandled={() => {
-          setRecordingProfileAnalyzeRequestId(0)
-          void loadRecordingProfiles()
-        }}
       />
     </TooltipProvider>
   )

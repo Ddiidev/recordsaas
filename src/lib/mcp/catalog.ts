@@ -377,7 +377,7 @@ export const MCP_TOPICS: Record<string, string> = {
   frame: 'Output canvas, frame styles, backgrounds, aspect ratio, camera, cursor and presets.',
   audio: 'Recording microphone, computer audio and imported media audio, including time offsets.',
   monitors: 'Imported video/image assets, instances and nested editable timelines.',
-  export: 'Project save, render options, progress, authentication/account requirements and cancellation.',
+  export: 'Project save, render options, progress and cancellation.',
 }
 
 export type McpTopic = keyof typeof MCP_TOPICS
@@ -946,7 +946,7 @@ export const MCP_OPERATIONS: Record<string, Operation> = {
   'export.start': {
     topic: 'export',
     description:
-      'Render active project with provided settings and explicit output path. Existing export/account entitlement checks still apply.',
+      'Render active project locally with provided settings and explicit output path.',
     schema: z.strictObject({ settings: exportSettings, outputPath: z.string().min(1) }),
     example: {
       settings: { format: 'mp4', resolution: '1080p', fps: 30, quality: 'high', adaptiveRender: true },
@@ -1026,7 +1026,7 @@ export function describeOperation(operation: string): Record<string, unknown> {
       ...(operation === 'monitor.edit.finish' ? ['A monitor timeline is currently active.'] : []),
       ...(operation === 'export.start'
         ? [
-            'Main project context is active, outputPath is writable, and the app export entitlement/account checks pass.',
+            'Main project context is active and outputPath is writable.',
           ]
         : []),
     ],

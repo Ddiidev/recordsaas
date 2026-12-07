@@ -1,7 +1,7 @@
 // Handlers for desktop-related IPC (displays, sources, cursor).
 
 import { IpcMainEvent, IpcMainInvokeEvent, screen, dialog, app } from 'electron'
-import { exec, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
+import { exec, execFile, spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import log from 'electron-log/main'
 import fs from 'node:fs/promises'
 import path from 'node:path'
@@ -69,10 +69,10 @@ export async function getDshowDevices(): Promise<{
   }
 
   const FFMPEG_PATH = getFFmpegPath()
-  const command = `"${FFMPEG_PATH}" -hide_banner -list_devices true -f dshow -i dummy`
+  const args = ['-hide_banner', '-list_devices', 'true', '-f', 'dshow', '-i', 'dummy']
 
   return new Promise((resolve) => {
-    exec(command, (_error, _stdout, stderr) => {
+    execFile(FFMPEG_PATH, args, { windowsHide: true, timeout: 5000 }, (_error, _stdout, stderr) => {
       // The command is expected to "fail" and output to stderr, which is normal for this command.
       const lines = stderr.split('\n')
       const video: { name: string; alternativeName: string }[] = []

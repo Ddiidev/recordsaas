@@ -51,10 +51,10 @@ Local MCP editor bridge:
 - Four concise tools: `editor_help` (topic/operation schemas), `editor_state` (summary by default; filtered/paginated project, take, timeline, region, media, monitor and appearance details), `editor_command` (catalog-validated native action), and `editor_preview` (rendered canvas image + effective timestamp). Matching help resources: `recordsaas://help/{topic}` and `recordsaas://operations/{operation}`.
 - Agent workflow: `editor_state` → `editor_help({operation})` → `editor_command` → `editor_state`; request `editor_preview` for visual verification. Every edit supplies the current `contextId` (`main` or `monitor:<id>`). Main-only actions reject nested monitor context; nested edits remain isolated until `monitor.edit.finish`.
 - `src/lib/mcp/catalog.ts` is the shared operation/schema/help registry; `src/lib/mcp/dispatcher.ts` serializes renderer edits and calls Zustand/Zundo and existing editor flows. Main ↔ renderer requests use typed IPC in `electron/main/features/mcp-manager.ts`, `electron/main/ipc/index.ts` and `electron/preload.ts`.
-- Long operations return `jobId`; inspect `editor_state({section:"jobs"})`, use `job.cancel` only when cancellable. Export progress/results use the existing export flow and retain account/entitlement checks.
+- Long operations return `jobId`; inspect `editor_state({section:"jobs"})`, use `job.cancel` only when cancellable. Export runs locally without login, remote authorization, or credit billing.
 - MCP media imports require explicit absolute paths and copy media into app-owned storage. `project.open` loads `.rsproj`; `project.openVideo` creates an editable project from a local video; project loading is acknowledged only after renderer state is ready. Recording controls are outside MCP scope.
 - Each MCP command forms one complete Zundo entry; pending native history is flushed before execution and cleared on project load. Imported assets must remain available to undo history and other monitor timelines. Preview temporarily disables background throttling so a minimized/occluded editor can still render its requested frame.
-- Validation: `npm run build` then `npm run verify:mcp` runs the actual Electron Main/preload/renderer with isolated settings, local media and an SDK client. It checks account denial with the real authorization flow; successful MP4 rendering/cancellation uses authorization injected only into the temporary test bundle, never production auth code.
+- Validation: `npm run build` then `npm run verify:mcp` runs the actual Electron Main/preload/renderer with isolated settings, local media and an SDK client. Successful MP4 rendering and cancellation require no account or server.
 - Time contract: source seconds describe original media, Take Mode composition seconds follow ordered EDL and transitions, and output seconds follow cuts/speed. Take positions are derived; never pass destination positions. A cut hides visual/audio/effect output across that interval while authored overlapping regions remain in state. Trim changes a source window; deleting a take ripples the EDL.
 - `timeline.zoom` changes viewport scale (1×–100×); zoom regions change the rendered image. Zoom pan coordinates are centered fractions `[-0.5,0.5]`. Monitor asset identity differs from each floating-monitor region instance; first nested edit creates/reuses the `<name> Edit` copy. Only `Content Root` may hold cuts/change-sound; lane order defines overlay precedence. Global recording/system gain is linear 0–1.5; media/per-region gain is 0–1. Recording/system positive sync offsets delay, webcam positive offset advances; offsets are milliseconds.
 
@@ -68,7 +68,7 @@ Timeline/media UI: `src/components/editor/Timeline.tsx`, `src/lib/takes.ts`, `sr
 
 Preview/export: `src/components/editor/Preview.tsx`, `src/components/editor/PreviewControls.tsx`, `src/components/editor/ExportModal.tsx`, `src/hooks/useExportProcess.ts`, `src/pages/RendererPage.tsx`, `electron/main/features/export-manager.ts`
 
-IPC/integration: `electron/main/ipc/index.ts`, handlers `media.ts`/`recording.ts`/`export.ts`/`file-system.ts`/`auth.ts`/`audio-waveform.ts`, `electron/main/features/recording-manager.ts`, `electron/preload.ts`, `electron/main/features/screen-encoder.ts`, `electron/main/features/windows-screen-capture.ts`, native helper `native/RecordSaaS.SystemAudio/Program.cs`
+IPC/integration: `electron/main/ipc/index.ts`, handlers `media.ts`/`recording.ts`/`export.ts`/`file-system.ts`/`audio-waveform.ts`, `electron/main/features/recording-manager.ts`, `electron/preload.ts`, `electron/main/features/screen-encoder.ts`, `electron/main/features/windows-screen-capture.ts`, native helper `native/RecordSaaS.SystemAudio/Program.cs`
 
 Types: `src/types/index.ts`, `src/types/screen-encoder.ts`, `src/types/mcp.ts`
 MCP: `electron/main/features/mcp-manager.ts`, `src/lib/mcp/catalog.ts`, `src/lib/mcp/dispatcher.ts`, `src/components/settings/McpTab.tsx`
@@ -109,7 +109,7 @@ Core audio rules: media audio follows `mediaAudioRegions` (independent from mic)
 Media-audio cut adaptation ("Adaptar aos cortes"): `adaptMediaAudioToCuts(regionId)` in timelineSlice; algorithm in `src/lib/media-audio-cuts.ts`. Idempotency is geometric only (no serialized flag). Regions may extend past `state.duration` (no destructive clamp; export/preview clip tail). Button in `MediaAudioSettings`, disabled when `hasPendingCutAdaptation` false.
 
 Export non-obvious invariants:
-- Progress window, tray cancel, `powerSaveBlocker`, priority boost initialized before auth/audio/worker/FFmpeg.
+- Progress window, tray cancel, `powerSaveBlocker`, and priority boost initialized before audio/worker/FFmpeg.
 - Library root: `storage.recordsaasRootPath` (default Documents/RecordSaaS). New project: no folder picker, validate name, save to `<root>/<name>/`. Existing name: replacement confirmation.
 - Chunked MP4 via `fs:statFile`/`fs:readFileChunk` into MP4Box/WebCodecs (files >2GiB). Respect `MP4Box.appendBuffer` next offset; call `MP4Box.seek(0, true)` after extraction. Release samples after decode.
 - RAM budget: `export.memoryLimitPercent`; `100%` < 70% physical RAM. Pause under pressure, fail with clear error.
@@ -160,6 +160,8 @@ Content Root lane (`CONTENT_ROOT_LANE_ID='lane-content-root'`, locked, top): onl
 
 Zoom: `w-24` slider + numeric, 1x-100x in 0.5x steps. Preserves playhead viewport coord by scaling `scrollLeft`. Recorder windows: toolbar 1220x200, preview 1220x420, settings 1380x820. Toolbar parity: Linux/macOS match Windows order. Click-through limited to win32/darwin; Linux stays interactive. Dropdowns temporarily disable click-through. Never leave click-through while pointer over toolbar.
 
+Recorder startup: Settings and Import Project are available during device discovery. Record waits for devices and saved preferences. Run the 60fps analysis from Settings → Recording → Analyze. Native Adaptive uses 30fps until a valid analysis recommends 60fps.
+
 Non-negotiable: token-driven colors; reuse `src/components/ui/*`; light/dark parity; keep `h-8/h-9/h-10/h-11` density; side panel tabs stable (`general, camera, audio, media, animation, cursor`); product identity `RecordSaaS`; icons via `@icons` only.
 
 ## 6. Feature Baseline: v2.4.2 Media Audio
@@ -168,7 +170,7 @@ Non-negotiable: token-driven colors; reuse `src/components/ui/*`; light/dark par
 
 ## 7. Desktop/API Integration
 
-Integration points: `handlers/auth.ts`, `ipc/index.ts`, `handlers/shell.ts`. Affected by: token shape, billing/entitlement, URL/env contracts. Treat `recordsaas-api` as external dependency boundary.
+Desktop export and recording do not depend on `recordsaas-api`; login, remote entitlement checks, and credit billing have been removed from the desktop app. Website account and checkout flows remain owned by `recordsaas-api`.
 
 Release CI: `.github/workflows/release.yml`. Windows = `windows-2022` (node-gyp@10 VS2022) and installs the .NET 11 preview SDK explicitly for the Windows system-audio helper. Semantic-release creates tag first, build matrix uploads to that release. `ensure-binaries.mjs`: direct GitHub download (API fallback). Never `dotnet publish` native helper. Public assets: `RecordSaaSSetup-{mac,linux,windows}-v<version>.{zip,zip,exe}`.
 
@@ -200,7 +202,6 @@ Ring 1: entry + contract file. Ring 2: slice/handler + UI. Ring 3: related hook/
 | IPC media import | `ipc/index.ts`, `handlers/media.ts`, `preload.ts`, `MediaAssetsPanel.tsx` | High | Dialog path + runtime copy + response |
 | Export mix regression | `useExportProcess.ts`, `projectSlice.ts`, `handlers/export.ts`, `ExportModal.tsx` | Crit | `verify:export-startup`; progress before heavy work; cancel works; mix + effects |
 | `.rsproj` compat | `projectSlice.ts`, `presetSlice.ts`, `handlers/file-system.ts`, `types/index.ts` | Crit | Load legacy missing fields; safe defaults + preset precedence |
-| Auth/session | `handlers/auth.ts`, `ipc/index.ts`, `preload.ts` | High | Session fetch/login/logout via IPC |
 | Recorder toolbar/window | `RecorderPage.tsx`, `recorder-window.ts`, `electron/main/windows/recorder-window.ts` | High | Dropdown direction; label truncation; no background focus; click-through recovery |
 | Screen capture/encoder | `windows-screen-capture.ts`, `screen-encoder.ts`, `recording-manager.ts`, `PerformanceTab.tsx`, `RecorderPage.tsx` | Crit | Probe encoder; Auto/manual/Generic warnings; mixed DPI; cursor once; hw vs CPU |
 | Recorder-to-editor handoff | `RecorderPage.tsx`, `handlers/recording.ts`, `EditorPage.tsx` | High | Open/import starts editor with correct payload |
