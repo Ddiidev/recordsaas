@@ -1,3 +1,10 @@
+## [2.10.1](https://github.com/Ddiidev/recordsaas/compare/v2.10.0...v2.10.1) (2026-12-07)
+
+
+### Bug Fixes
+
+* **desktop:** protect project and export files on failure ([3376658](https://github.com/Ddiidev/recordsaas/commit/33766580d4efc8e08e7f3027996d14ae34fdc699))
+
 # [2.10.0](https://github.com/Ddiidev/recordsaas/compare/v2.9.0...v2.10.0) (2026-12-07)
 
 
