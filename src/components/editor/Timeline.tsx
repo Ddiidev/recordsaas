@@ -207,7 +207,7 @@ export function Timeline({
   const fallbackLaneId = useMemo(() => getFallbackLaneId(timelineLanes), [timelineLanes])
   const showLaneActionButtons = sortedLanes.length > 1
   const timelineStartOffsetPx = LANE_ACTION_STRIP_WIDTH_PX + LANE_ACTION_GUTTER_PX
-  const takeTrackHeight = takeModeEnabled && !assetTimelineEditing ? TAKE_TRACK_HEIGHT : 0
+  const takeTrackHeight = duration > 0 && !assetTimelineEditing ? TAKE_TRACK_HEIGHT : 0
   const screenCaptureOffsetSeconds = Math.max(0, captureSourceOffsetsMs?.screen || 0) / 1000
   const audioWaveformTracks = useMemo(
     () =>
@@ -322,6 +322,22 @@ export function Timeline({
     previousTimelineZoomRef.current = timelineZoom
     previousPixelsPerSecondRef.current = pixelsPerSecond
   }, [pixelsPerSecond, screenCaptureOffsetSeconds, timelineStartOffsetPx, timelineZoom, videoRef])
+
+  useEffect(() => {
+    let frame = 0
+    const fit = () => {
+      cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(() => {
+        if (containerRef.current) containerRef.current.scrollLeft = 0
+        setTimelineScrollLeft(0)
+      })
+    }
+    window.addEventListener('recordsaas:fit-timeline', fit)
+    return () => {
+      window.removeEventListener('recordsaas:fit-timeline', fit)
+      cancelAnimationFrame(frame)
+    }
+  }, [])
 
   const updateVideoTime = useCallback(
     (time: number) => {

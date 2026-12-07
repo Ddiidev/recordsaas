@@ -2,11 +2,12 @@ import { useMemo, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 
 import { useEditorStore } from '../../../store/editorStore'
-import { cn } from '../../../lib/utils'
-import { Scissors } from '@icons'
+import { cn, formatTime } from '../../../lib/utils'
+import { Movie, Scissors } from '@icons'
 import { TAKE_MIN_DURATION, TAKE_TRANSITION_DEFAULT_DURATION, positionTakes } from '../../../lib/takes'
 import type { TakeClip, TakeTransition, TakeTransitionType } from '../../../types'
 import { ContextMenu, ContextMenuDivider, ContextMenuItem, ContextMenuLabel } from '../../ui/context-menu'
+import { Button } from '../../ui/button'
 
 const TAKE_TRACK_HEIGHT = 64
 
@@ -40,6 +41,8 @@ export function TakeTrack({
     selectedTakeId,
     currentTime,
     assetTimelineEditing,
+    duration,
+    setTakeModeEnabled,
     selectTake,
     splitTake,
     trimTake,
@@ -52,6 +55,8 @@ export function TakeTrack({
       selectedTakeId: state.selectedTakeId,
       currentTime: state.currentTime,
       assetTimelineEditing: state.assetTimelineEditing,
+      duration: state.duration,
+      setTakeModeEnabled: state.setTakeModeEnabled,
       selectTake: state.selectTake,
       splitTake: state.splitTake,
       trimTake: state.trimTake,
@@ -65,7 +70,27 @@ export function TakeTrack({
   } | null>(null)
   const positioned = useMemo(() => positionTakes(takes, takeTransitions), [takes, takeTransitions])
 
-  if (!takeModeEnabled || assetTimelineEditing || takes.length === 0) return null
+  if (assetTimelineEditing || duration <= 0) return null
+  if (!takeModeEnabled || takes.length === 0) {
+    return (
+      <div className="sticky z-[320] border-b border-border/50 bg-card/95 backdrop-blur-md" style={{ height: TAKE_TRACK_HEIGHT, top: topOffset }}>
+        <div className="absolute top-1 flex h-14 min-w-0 items-center gap-3 overflow-hidden rounded-md border border-border/70 bg-muted/65 px-3"
+          style={{ left: timeToTrackPx(0), width: Math.max(2, duration * pixelsPerSecond) }}>
+          <Movie className="h-4 w-4 shrink-0 text-muted-foreground" />
+          <div className="min-w-0">
+            <p className="truncate text-xs font-semibold">Main video</p>
+            <p className="text-xs tabular-nums text-muted-foreground">{formatTime(duration, true)}</p>
+          </div>
+          <Button type="button" variant="toolbar" size="sm" data-take-control onClick={() => setTakeModeEnabled(true)}
+            title="Split and rearrange the recording as takes"
+            className="shrink-0 gap-2">
+            <Scissors className="h-4 w-4" />
+            Edit as takes
+          </Button>
+        </div>
+      </div>
+    )
+  }
 
   const beginTrim = (event: React.MouseEvent, takeId: string, edge: 'start' | 'end') => {
     event.preventDefault()

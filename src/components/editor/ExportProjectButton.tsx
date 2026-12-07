@@ -24,7 +24,7 @@ export function ExportProjectButton({ onClick, isExporting, disabled, isImported
     >
       <span className="relative z-10 flex items-center">
         {isExporting ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Folder className="w-4 h-4 mr-2" />}
-        {isExporting ? 'Saving...' : isImportedProject ? 'Save' : 'Export Project'}
+        {isExporting ? 'Saving...' : isImportedProject ? 'Save' : 'Save Project'}
       </span>
     </Button>
   )

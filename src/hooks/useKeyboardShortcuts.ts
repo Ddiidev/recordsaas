@@ -6,10 +6,12 @@ type ShortcutMap = { [key: string]: (event: KeyboardEvent) => void }
 export function useKeyboardShortcuts(shortcuts: ShortcutMap, deps: React.DependencyList = []) {
   const handleKeyDown = useCallback(
     (event: KeyboardEvent) => {
-      const target = event.target as HTMLElement
-      if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable) {
+      const target = event.target instanceof Element ? event.target : document.activeElement
+      if (target?.matches('input, textarea') || (target instanceof HTMLElement && target.isContentEditable)) {
         return
       }
+      if (event.defaultPrevented || target?.closest('[role="dialog"], [role="menu"]')) return
+      if (!event.ctrlKey && !event.metaKey && target?.closest('button, a[href], select, summary, [role="slider"], [role="button"], [role="switch"], [role="combobox"], [role="tab"]')) return
 
       const key = event.key.toLowerCase()
       const platformModifier = event.metaKey || event.ctrlKey // metaKey for Cmd on Mac, ctrlKey for Ctrl
@@ -33,6 +35,8 @@ export function useKeyboardShortcuts(shortcuts: ShortcutMap, deps: React.Depende
       // Check for single key presses without any modifiers
       else if (!event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey) {
         shortcutKey = key
+      } else if (event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey) {
+        shortcutKey = `shift+${key}`
       }
 
       if (shortcutKey && shortcuts[shortcutKey]) {

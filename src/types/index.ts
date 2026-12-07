@@ -625,6 +625,7 @@ export interface ProjectActions {
   trimTake: (id: string, edge: 'start' | 'end', delta: number) => void
   moveTake: (id: string, direction: 'left' | 'right') => void
   duplicateTake: (id: string) => void
+  appendImportedTake: (assetId: string, audioMode?: 'source' | 'none') => TakeClip
   replaceTake: (id: string, source: TakeSourceRef, sourceDuration: number, audioMode?: TakeAudioMode) => void
   renameTake: (id: string, name: string) => void
   deleteTake: (id: string) => void
@@ -682,6 +683,7 @@ export interface TimelineActions {
   moveRegionToLane: (regionId: string, laneId: string) => void
   addZoomRegion: () => void
   addCutRegion: (regionData?: Partial<CutRegion>) => void
+  cutRanges: (ranges: { start: number; end: number }[]) => CutRegion[]
   addSpeedRegion: () => void
   addBlurRegion: () => void
   addSwapRegion: () => void

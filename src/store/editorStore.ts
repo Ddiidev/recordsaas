@@ -43,6 +43,11 @@ export function clearEditorHistory() {
   useEditorStore.temporal.getState().clear()
 }
 
+export function fitEditorTimeline() {
+  useEditorStore.getState().setTimelineZoom(1)
+  window.dispatchEvent(new Event('recordsaas:fit-timeline'))
+}
+
 export const useEditorStore = create(
   temporal(
     immer<EditorStore>((set, get) => ({

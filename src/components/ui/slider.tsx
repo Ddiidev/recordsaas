@@ -9,6 +9,7 @@ export interface SliderProps {
   onChange?: (value: number) => void
   disabled?: boolean
   label?: string
+  'aria-label'?: string
   className?: string
   fillClassName?: string
   handleClassName?: string
@@ -25,6 +26,7 @@ export const Slider: React.FC<SliderProps> = ({
   onChange,
   disabled = false,
   label,
+  'aria-label': ariaLabel,
   className = '',
   fillClassName = 'bg-primary',
   handleClassName = '',
@@ -36,7 +38,7 @@ export const Slider: React.FC<SliderProps> = ({
   const sliderRef = useRef<HTMLDivElement>(null)
 
   const currentValue = value ?? internalValue
-  const percentage = ((currentValue - min) / (max - min)) * 100
+  const percentage = max > min ? ((currentValue - min) / (max - min)) * 100 : 0
 
   const handleChange = useCallback(
     (newValue: number) => {
@@ -85,10 +87,31 @@ export const Slider: React.FC<SliderProps> = ({
       <div className="relative flex items-center h-5">
         <div
           ref={sliderRef}
-          className={`relative w-full h-2 bg-muted rounded-full cursor-pointer border border-border/50 dark:border-border group ${
+          role={label || ariaLabel ? 'slider' : undefined}
+          tabIndex={label || ariaLabel ? (disabled ? -1 : 0) : undefined}
+          aria-label={ariaLabel || label}
+          aria-valuemin={label || ariaLabel ? min : undefined}
+          aria-valuemax={label || ariaLabel ? max : undefined}
+          aria-valuenow={label || ariaLabel ? currentValue : undefined}
+          aria-disabled={label || ariaLabel ? disabled : undefined}
+          className={`relative w-full h-2 bg-muted rounded-full cursor-pointer border border-border/50 dark:border-border group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
             disabled ? 'opacity-50 cursor-not-allowed' : ''
           }`}
           onMouseDown={handleMouseDown}
+          onKeyDown={(event) => {
+            if (disabled) return
+            const targets: Record<string, number> = {
+              ArrowLeft: currentValue - step,
+              ArrowDown: currentValue - step,
+              ArrowRight: currentValue + step,
+              ArrowUp: currentValue + step,
+              Home: min,
+              End: max,
+            }
+            if (!(event.key in targets)) return
+            event.preventDefault()
+            handleChange(targets[event.key])
+          }}
         >
           {/* Track Fill */}
           <div

@@ -27,6 +27,7 @@ import {
 } from '../../lib/timeline-lanes'
 import { resolveMonitorForAssetTimeline } from '../../lib/floating-monitor'
 import { applyMediaAudioCutAdaptation } from '../../lib/media-audio-cuts'
+import { getUncutRanges } from '../../lib/timeline-edits'
 import { normalizeSwapVisibility, sameSwapParticipant } from '../../lib/swap'
 import {
   captureTemporalMainScreenProperties,
@@ -481,6 +482,30 @@ export const createTimelineSlice: Slice<TimelineState, TimelineActions> = (set, 
       state.selectedRegionId = id
       recalculateZIndices(state)
     })
+  },
+  cutRanges: (ranges) => {
+    const state = get()
+    const cuts = getUncutRanges(ranges, state).map<CutRegion>(({ start, end }) => ({
+      id: `cut-${crypto.randomUUID()}`,
+      type: 'cut',
+      laneId: CONTENT_ROOT_LANE_ID,
+      startTime: start,
+      duration: end - start,
+      zIndex: 0,
+    }))
+    if (!cuts.length) return cuts
+
+    const cutRegions = { ...state.cutRegions, ...Object.fromEntries(cuts.map((cut) => [cut.id, cut])) }
+    if (!getUncutRanges([{ start: 0, end: state.duration }], { duration: state.duration, cutRegions }).length) {
+      throw new Error('Leave at least 0.1 seconds of video in the timeline.')
+    }
+    set((draft) => {
+      draft.timelineLanes = ensureContentRootLane(draft.timelineLanes)
+      draft.cutRegions = cutRegions
+      draft.selectedRegionId = cuts[cuts.length - 1].id
+      recalculateZIndices(draft)
+    })
+    return cuts
   },
   addSpeedRegion: () => {
     const { currentTime, duration } = get()

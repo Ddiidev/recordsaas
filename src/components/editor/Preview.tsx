@@ -18,6 +18,8 @@ import { resumePreviewAudioContextFor, setPreviewAudioVolume } from '../../lib/p
 import { calcRealDuration } from '../../lib/real-duration'
 import { Slider } from '../ui/slider'
 import { Button } from '../ui/button'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select'
+import type { AspectRatio } from '../../types'
 import { SimpleTooltip } from '../ui/tooltip'
 import { drawScene } from '../../lib/renderer'
 import { cn } from '../../lib/utils'
@@ -54,6 +56,25 @@ type FloatingMonitorSourceInstance = {
 type PendingMediaSeek = {
   targetTime: number
   maxDrift: number
+}
+
+function AspectRatioControl() {
+  const aspectRatio = useEditorStore((state) => state.aspectRatio)
+  const setAspectRatio = useEditorStore((state) => state.setAspectRatio)
+  return (
+    <div className="w-24 shrink-0">
+      <Select value={aspectRatio} onValueChange={(value) => setAspectRatio(value as AspectRatio)}>
+        <SelectTrigger aria-label="Video aspect ratio" variant="minimal">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value="16:9">16:9</SelectItem>
+          <SelectItem value="9:16">9:16</SelectItem>
+          {aspectRatio !== '16:9' && aspectRatio !== '9:16' && <SelectItem value={aspectRatio} disabled>{aspectRatio}</SelectItem>}
+        </SelectContent>
+      </Select>
+    </div>
+  )
 }
 
 const pendingMediaSeekTargets = new WeakMap<HTMLMediaElement, PendingMediaSeek>()
@@ -1133,10 +1154,11 @@ export const Preview = memo(
       if (!isPlaying) return
 
       let previousTick = performance.now()
-      let playbackTime = useEditorStore.getState().currentTime
       const tick = (now: number) => {
         const state = useEditorStore.getState()
         if (!state.isPlaying || !state.takeModeEnabled) return
+        // Start from the shared playhead so a seek during playback survives the next frame.
+        let playbackTime = state.currentTime
         const deltaSeconds = Math.min(0.1, Math.max(0, now - previousTick) / 1000)
         previousTick = now
         const activeCut = getTopActiveRegionAtTime(Object.values(state.cutRegions), playbackTime, state.timelineLanes)
@@ -1156,7 +1178,7 @@ export const Preview = memo(
         }
         takePlaybackFrameRef.current = requestAnimationFrame(tick)
       }
-      syncTakeCompositionMedia(playbackTime, true)
+      syncTakeCompositionMedia(useEditorStore.getState().currentTime, true)
       renderCanvas()
       takePlaybackFrameRef.current = requestAnimationFrame(tick)
       return () => {
@@ -1966,6 +1988,7 @@ export const Preview = memo(
                 variant="ghost"
                 size="icon"
                 onClick={togglePlay}
+                aria-label={isPlaying ? 'Pause preview' : 'Play preview'}
                 title="Play/Pause (Space)"
                 className="icon-hover h-10 w-10 flex-shrink-0 rounded-md text-foreground hover:bg-accent hover:text-foreground"
               >
@@ -2028,6 +2051,7 @@ export const Preview = memo(
                 </div>
               </SimpleTooltip>
               <Slider
+                aria-label="Preview position"
                 min={0}
                 max={duration}
                 step={0.01}
@@ -2036,10 +2060,12 @@ export const Preview = memo(
                 disabled={duration === 0}
                 className="flex-1"
               />
+              {!isPreviewFullScreen && <AspectRatioControl />}
               <Button
                 variant="ghost"
                 size="icon"
                 onClick={togglePreviewFullScreen}
+                aria-label={isPreviewFullScreen ? 'Exit full screen' : 'Full screen preview'}
                 className="icon-hover h-10 w-10 flex-shrink-0 rounded-md text-foreground hover:bg-accent hover:text-foreground"
               >
                 {isPreviewFullScreen ? (

@@ -6,11 +6,12 @@ interface ContextMenuProps {
   isOpen: boolean
   onClose: () => void
   position: { x: number; y: number }
+  alignAbove?: boolean
   children: React.ReactNode
   className?: string
 }
 
-export function ContextMenu({ isOpen, onClose, position, children, className }: ContextMenuProps) {
+export function ContextMenu({ isOpen, onClose, position, alignAbove = false, children, className }: ContextMenuProps) {
   const menuRef = React.useRef<HTMLDivElement>(null)
 
   React.useEffect(() => {
@@ -47,7 +48,7 @@ export function ContextMenu({ isOpen, onClose, position, children, className }: 
     const viewportHeight = window.innerHeight
 
     let adjustedX = position.x
-    let adjustedY = position.y
+    let adjustedY = alignAbove ? position.y - rect.height : position.y
 
     // Adjust horizontal position
     if (rect.right > viewportWidth) {
@@ -55,7 +56,7 @@ export function ContextMenu({ isOpen, onClose, position, children, className }: 
     }
 
     // Adjust vertical position
-    if (rect.bottom > viewportHeight) {
+    if (adjustedY + rect.height > viewportHeight) {
       adjustedY = viewportHeight - rect.height - 8
     }
 
@@ -64,7 +65,7 @@ export function ContextMenu({ isOpen, onClose, position, children, className }: 
 
     menu.style.left = `${adjustedX}px`
     menu.style.top = `${adjustedY}px`
-  }, [isOpen, position])
+  }, [alignAbove, isOpen, position])
 
   if (!isOpen) return null
 

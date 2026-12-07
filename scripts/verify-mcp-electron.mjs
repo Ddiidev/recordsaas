@@ -176,6 +176,79 @@ async function run() {
         }
         assert.fail(message)
       }
+      assert.equal(await renderer('Boolean(document.querySelector(\'button[aria-label="Fit timeline (Shift+Z)"]\'))'), true)
+      assert.equal(await renderer('Boolean(document.querySelector(\'[aria-label="Video aspect ratio"]\'))'), true)
+      const layout = appState.editorWin.webContents.debugger
+      layout.attach('1.3')
+      try {
+        for (const [width, height] of [[1280, 720], [1600, 900]]) {
+          await layout.sendCommand('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false })
+          assert.equal(await renderer(`(() => {
+            const rail = document.querySelector('[aria-label="Timeline tools"]').getBoundingClientRect()
+            return ['Fit timeline (Shift+Z)', 'Undo (Ctrl/Cmd+Z)', 'Redo (Ctrl/Cmd+Shift+Z)', 'Timeline zoom', 'Video aspect ratio'].every(label => {
+              const bounds = document.querySelector('[aria-label="' + label + '"]').getBoundingClientRect()
+              return bounds.width > 0 && bounds.right <= (label === 'Video aspect ratio' ? innerWidth : rail.right) && bounds.left >= 0
+            })
+          })()`), true, `Core timeline controls clipped at ${width}×${height}`)
+        }
+        const appearance = (dark) => renderer(`(async () => {
+          document.documentElement.classList.toggle('dark', ${dark})
+          const cut = document.querySelector('button[aria-label="Add cut region"]')
+          const split = document.querySelector('button[aria-label="Split at playhead (S)"]')
+          const more = document.querySelector('button[aria-label="More timeline actions"]')
+          const toolbar = cut.closest('section')
+          await new Promise(resolve => setTimeout(resolve, 200))
+          return {
+            heights: [cut, split, more].map(button => button.offsetHeight),
+            background: getComputedStyle(toolbar).backgroundColor,
+          }
+        })()`)
+        const wasDark = await renderer('document.documentElement.classList.contains("dark")')
+        const light = await appearance(false)
+        const dark = await appearance(true)
+        await appearance(wasDark)
+        assert.equal(new Set(light.heights).size, 1, JSON.stringify(light))
+        assert.deepEqual(dark.heights, light.heights)
+        assert.notEqual(dark.background, light.background, 'Timeline toolbar colors did not follow the theme')
+      } finally {
+        await layout.sendCommand('Emulation.clearDeviceMetricsOverride')
+        layout.detach()
+      }
+      await renderer('document.querySelector(\'[aria-label="More timeline actions"]\').click()')
+      await waitFor(
+        () => renderer('document.activeElement?.textContent.trim() === "Previous edit point"'),
+        'Timeline actions menu did not move focus to its first action',
+      )
+      assert.equal(await renderer('Boolean(document.getElementById("timeline-actions")?.textContent.includes("Zoom video"))'), true)
+      await renderer('window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }))')
+      assert.equal(await renderer('document.activeElement.getAttribute("aria-label")'), 'More timeline actions')
+      assert.equal(await renderer(`(() => {
+        const settings = document.querySelector('button[aria-label="Open Settings"]')
+        settings.focus()
+        return settings.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true }))
+      })()`), true, 'Playback intercepted Space on Settings')
+      await renderer('window.dispatchEvent(new KeyboardEvent("keydown",{key:"s",ctrlKey:true,cancelable:true}))')
+      await waitFor(() => renderer('Boolean(document.getElementById("project-export-name"))'), 'Ctrl+S did not open the project naming form')
+      await renderer('window.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",cancelable:true}))')
+      await renderer('[...document.querySelectorAll("button")].find(b=>b.textContent.trim()==="Cancel")?.click()')
+      await renderer('document.querySelector(\'button[aria-label="Home"]\').click()')
+      await waitFor(() => renderer('Boolean(document.querySelector("dialog[open]"))'), 'New recording could be left without a save prompt')
+      await renderer('document.querySelector(\'dialog[open] button\').click()')
+      appState.editorWin.close()
+      await waitFor(() => renderer('Boolean(document.querySelector("dialog[open]"))'), 'Closing the editor did not offer to save the recording')
+      await renderer('document.querySelector(\'dialog[open] button\').click()')
+      await command('timeline.zoom', { factor: 2 })
+      assert.equal((await command('timeline.fit')).timelineZoom, 1)
+      const batchCuts = await command('timeline.cutRanges', { ranges: [{ start: 1, end: 1.4 }, { start: 2, end: 2.5 }] })
+      assert.equal(batchCuts.createdCuts.length, 2)
+      const repeated = await command('timeline.cutRange', { start: 1, end: 1.4 })
+      assert.equal(repeated.createdCuts.length, 0)
+      await command('playback.seek', { time: 0 })
+      assert.equal((await command('playback.editPoint', { direction: 'next' })).currentTime, 1)
+      await command('history.undo')
+      for (const cut of batchCuts.createdCuts) assert.equal((await state('regions', { id: cut.id })).data, null)
+      await command('playback.seek', { time: 0 })
+      console.log('[verify-mcp] Save shortcut, close prompt, timeline fit, batch cuts, navigation and undo passed.')
       const { PRELOAD_SCRIPT, RENDERER_DIST } = await import('../electron/main/lib/constants.ts')
       const recoveryBuild = path.join(sandbox, 'editor-recovery')
       await fs.cp(RENDERER_DIST, recoveryBuild, { recursive: true })
@@ -280,6 +353,18 @@ async function run() {
       assert.ok((await tool('editor_help', { topic: 'takes' })).topics.takes.details['take.trim'].inputSchema)
       console.log('[verify-mcp] Rendered settings enable/disable/status and actual clipboard URL passed.')
       await command('take.mode', { enabled: true })
+      await command('playback.play')
+      await renderer(`(() => {
+        const slider = document.querySelector('[aria-label="Preview position"]')
+        const { left, width } = slider.getBoundingClientRect()
+        slider.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, clientX: left + width * 0.65 }))
+        document.dispatchEvent(new MouseEvent('mousemove', { clientX: left + width * 0.75 }))
+        document.dispatchEvent(new MouseEvent('mouseup'))
+      })()`)
+      await new Promise(resolve => setTimeout(resolve, 250))
+      const scrubbed = await command('playback.pause')
+      assert.ok(scrubbed.currentTime >= 4.4, `Take playback reset the preview seek to ${scrubbed.currentTime}s`)
+      await command('playback.seek', { time: 0 })
       const firstTake = (await state('takes')).data[0]
       const split = await command('take.split', { id: firstTake.id, offset: 3 })
       assert.equal((await state('takes')).page.total, 2)
@@ -332,6 +417,12 @@ async function run() {
       await command('audio.offset', { source: 'webcam', offsetMs: 120 })
       const monitor = await longCommand('monitor.import', { path: video, kind: 'video', prepareForTake: true })
       importedFiles.add(monitor.asset.path)
+      const appended = await command('take.append', { assetId: monitor.monitor.id, audioMode: 'none' })
+      assert.equal(appended.take.source.assetId, monitor.monitor.id)
+      assert.equal((await state('takes')).page.total, 3)
+      await command('monitor.remove', { id: monitor.monitor.id }, 'main', true)
+      await command('history.undo')
+      assert.equal((await state('takes')).page.total, 2)
       const duplicate = await command('take.duplicate', { id: firstTake.id })
       await command('take.move', { id: duplicate.createdTakeId, direction: 'right' })
       await command('take.replaceSource', {
@@ -404,6 +495,18 @@ async function run() {
       silenceProject.changeSoundRegions = {}
       await fs.writeFile(savedProjectPath, JSON.stringify(silenceProject, null, 2))
       await longCommand('project.open', { path: savedProjectPath })
+      const regionsBeforeAnalysis = (await state('regions')).page.total
+      const reviewed = await longCommand('audio.previewSilence', { source: 'recording' })
+      assert.equal(reviewed.ranges.length, 2)
+      assert.equal((await state('regions')).page.total, regionsBeforeAnalysis)
+      await renderer('document.querySelector(\'[aria-label="Audio"]\').click()')
+      await waitFor(() => renderer('document.body.innerText.includes("Remove silence")'), 'Remove silence missing from the audio inspector')
+      await renderer('[...document.querySelectorAll("button")].find(item => item.innerText.trim() === "Remove silence").click()')
+      await renderer('[...document.querySelectorAll("button")].find(item => item.innerText.trim() === "Analyze silence").click()')
+      await waitFor(() => renderer('document.body.innerText.includes("Apply 2 cuts")'), 'Silence preview did not list the two cuts')
+      await renderer('[...document.querySelectorAll("button")].find(item => item.innerText.trim() === "Apply 2 cuts").click()')
+      assert.equal((await state('regions')).page.total, regionsBeforeAnalysis + 2)
+      await command('history.undo')
       const silenceResult = await longCommand('audio.removeSilence', {
         source: 'recording',
         thresholdDb: -35,
@@ -452,6 +555,20 @@ async function run() {
         settings: { format: 'mp4', resolution: '480p', fps: 30, quality: 'low', adaptiveRender: false },
         outputPath: path.join(sandbox, 'export.mp4'),
       }
+      await renderer('[...document.querySelectorAll("button")].find(item => item.innerText.trim() === "Export").click()')
+      await waitFor(() => renderer('Boolean(document.querySelector(\'[aria-label="Export output path"]\'))'), 'Video export dialog missing')
+      const showSave = dialog.showSaveDialog
+      try {
+        dialog.showSaveDialog = async () => ({ canceled: false, filePath: path.join(sandbox, 'chosen-output.mp4') })
+        await renderer('[...document.querySelectorAll("button")].find(item => item.innerText.trim() === "Choose file").click()')
+        await waitFor(
+          () => renderer('document.querySelector(\'[aria-label="Export output path"]\').value.endsWith("chosen-output.mp4")'),
+          'Chosen output path did not reach the export form',
+        )
+      } finally {
+        dialog.showSaveDialog = showSave
+      }
+      await renderer('[...document.querySelectorAll("button")].find(item => item.innerText.trim() === "Cancel").click()')
       const exported = await longCommand('export.start', exportArgs)
       assert.equal(exported.success, true)
       assert.ok((await fs.stat(exportArgs.outputPath)).size > 1000)
@@ -524,6 +641,30 @@ async function run() {
       blocker = null
       await manager.configureMcpSettings({ port: nextPort })
       console.log('[verify-mcp] Port change, old listener closure and occupied-port error passed.')
+
+      const recorder = new BrowserWindow({ show: false, width: 720, height: 440, webPreferences: { preload: PRELOAD_SCRIPT } })
+      const projectFolder = path.join(sandbox, 'projects', 'Recorder search fixture')
+      await fs.mkdir(projectFolder)
+      await fs.writeFile(path.join(projectFolder, 'project.rsproj'), JSON.stringify({ name: 'Recorder search fixture' }))
+      try {
+        const recorderUi = (code) => recorder.webContents.executeJavaScript(code, true)
+        await recorder.loadFile(path.join(RENDERER_DIST, 'index.html'), { hash: 'recorder' })
+        await waitFor(
+          () => recorderUi('Boolean(document.querySelector(\'[aria-label="Record Screen"]\')?.innerText.includes("Record"))'),
+          'Recorder did not expose a labeled Record action',
+        )
+        await recorderUi('document.querySelector(\'[aria-label="Import Project"]\').click()')
+        await waitFor(() => recorderUi('document.body.innerText.includes("Recorder search fixture")'), 'Project library did not load the fixture')
+        await recorderUi(`(() => {
+          const field = document.querySelector('[aria-label="Search projects"]')
+          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field, 'not-a-project')
+          field.dispatchEvent(new Event('input', { bubbles: true }))
+        })()`)
+        await waitFor(() => recorderUi('document.body.innerText.includes("No projects match your search.")'), 'Project search did not filter the list')
+      } finally {
+        recorder.destroy()
+      }
+      console.log('[verify-mcp] Recorder label and recent-project search passed.')
     }
     await manager.stopMcpServer()
     appState.editorWin?.destroy()

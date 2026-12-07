@@ -24,6 +24,7 @@ import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, Sele
 import { Switch } from '../components/ui/switch'
 import { SettingsModal, type SettingsTab } from '../components/settings/SettingsModal'
 import { ImportProjectModal } from '../components/recorder/ImportProjectModal'
+import { MicrophoneTest } from '../components/recorder/MicrophoneTest'
 import { useDeviceManager } from '../hooks/useDeviceManager'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../components/ui/tooltip'
 import { isLinuxCursorScaleOption, RECORDER_WINDOW_SIZES } from '../lib/recorder-window'
@@ -75,6 +76,7 @@ export function RecorderPage() {
   const [actionInProgress, setActionInProgress] = useState<ActionInProgress>('none')
   const [source, setSource] = useState<RecordingSource>('fullscreen')
   const [displays, setDisplays] = useState<DisplayInfo[]>([])
+  const [isTestingMicrophone, setTestingMicrophone] = useState(false)
   const [selectedDisplayId, setSelectedDisplayId] = useState<string>('')
   const [selectedWebcamId, setSelectedWebcamId] = useState<string>('none')
   const [selectedMicId, setSelectedMicId] = useState<string>('none')
@@ -864,12 +866,12 @@ export function RecorderPage() {
                   <TooltipTrigger asChild>
                     <Button
                       onClick={handleStart}
-                      disabled={isInitializing || actionInProgress !== 'none'}
+                      disabled={isInitializing || isTestingMicrophone || actionInProgress !== 'none'}
                       aria-label="Record Screen"
-                      size="icon"
-                      className="icon-hover h-8 w-8 rounded-md shadow-lg"
+                      size="sm"
+                      className="icon-hover gap-1.5 shadow-lg"
                     >
-                      <Video size={16} />
+                      <Video size={16} /> Record
                     </Button>
                   </TooltipTrigger>
                   <TooltipContent side="bottom" sideOffset={8} className="px-3 py-1.5 text-xs font-medium rounded-md">
@@ -996,6 +998,9 @@ export function RecorderPage() {
                     ))}
                   </SelectContent>
                 </Select>
+                <MicrophoneTest deviceId={selectedMicId} label={mics.find((mic) => mic.id === selectedMicId)?.name}
+                  disabled={isInitializing || isRecording || actionInProgress !== 'none'}
+                  testing={isTestingMicrophone} onTestingChange={setTestingMicrophone} />
               </div>
 
               {/* Display */}
@@ -1015,7 +1020,8 @@ export function RecorderPage() {
                         </IconShell>
                         <span className="truncate">
                           {truncateRecorderLabel(
-                            displays.find((d) => String(d.id) === selectedDisplayId)?.name || '...',
+                            displays.find((d) => String(d.id) === selectedDisplayId)?.name ||
+                              (source === 'area' ? 'Screen region' : isInitializing ? 'Detecting displays…' : 'No display selected'),
                             20,
                           )}
                         </span>

@@ -11,14 +11,16 @@ import { ExportModal } from '../components/editor/ExportModal'
 import { WindowControls } from '../components/editor/WindowControls'
 import { PresetModal } from '../components/editor/PresetModal'
 import { SettingsModal } from '../components/settings/SettingsModal'
-import { Stack3, Loader2, Check, Settings, Home } from '@icons'
+import { Stack3, Loader2, Check, Settings, Home, SplitView, Folder } from '@icons'
 import { cn } from '../lib/utils'
 import { useKeyboardShortcuts } from '../hooks/useKeyboardShortcuts'
+import { getProjectEdits, useProjectLeave } from '../hooks/useProjectLeave'
 import { useExportProcess } from '../hooks/useExportProcess'
 import { Button } from '../components/ui/button'
 import { Input } from '../components/ui/input'
 import { TooltipProvider, SimpleTooltip } from '../components/ui/tooltip'
 import { useShallow } from 'zustand/react/shallow'
+import { shallow } from 'zustand/shallow'
 import { getMediaPathBasename, normalizeMediaPath } from '../lib/media-url'
 import type { FloatingMonitor, FrameStyles } from '../types'
 import { positionTakes } from '../lib/takes'
@@ -165,8 +167,13 @@ export function EditorPage() {
   const [projectNameError, setProjectNameError] = useState<string | null>(null)
   const [isProjectNameValid, setProjectNameValid] = useState(true)
   const [isTimelineScrubbing, setIsTimelineScrubbing] = useState(false)
-  const isImportedProject = !!useEditorStore((state) => state.originalProjectPath)
-
+  const [sidebarVisible, setSidebarVisible] = useState(true)
+  const {
+    hasProject, originalProjectPath, hasUnsavedChanges, leaveAction, leaveDialog,
+    requestHome, dismissLeave, discardAndLeave, saveAndLeave,
+    resetSavedEdits, rememberSavedEdits, cancelPendingLeave,
+  } = useProjectLeave()
+  const isImportedProject = !!originalProjectPath
   useEffect(() => {
     if (!isProjectNamePopupOpen) return
 
@@ -190,6 +197,7 @@ export function EditorPage() {
       try {
         setIsExportingProject(true)
         const storeState = useEditorStore.getState()
+        const editsAtSave = getProjectEdits(storeState)
         const canonicalState = createCanonicalProjectSaveState(storeState)
         const {
           videoPath,
@@ -299,25 +307,31 @@ export function EditorPage() {
         })
 
         if (saveResult.success) {
+          if (useEditorStore.getState().videoPath !== videoPath) return { success: true, filePath: targetFolder }
+          const unchangedDuringSave = shallow(editsAtSave, getProjectEdits(useEditorStore.getState()))
           if (!originalProjectPath) {
             useEditorStore.getState().setOriginalProjectPath(targetFolder)
             if (!silent) window.electronAPI.showItemInFolder(targetFolder)
           }
-          if (storeState.assetTimelineEditing) {
+          if (storeState.assetTimelineEditing && unchangedDuringSave) {
             useEditorStore.getState().finishAssetTimelineEdit()
           }
+          rememberSavedEdits(unchangedDuringSave ? getProjectEdits(useEditorStore.getState()) : editsAtSave, unchangedDuringSave)
           setProjectNamePopupOpen(false)
           return { success: true, filePath: targetFolder }
         } else if (saveResult.canceled) {
+          cancelPendingLeave()
           if (!silent) setProjectNamePopupOpen(!originalProjectPath)
           return { success: false, error: 'Project save was cancelled.' }
         } else {
+          cancelPendingLeave()
           const errorMessage = saveResult.error || 'Project save failed.'
           if (!silent) alert(`Failed to export project: ${errorMessage}`)
           return { success: false, error: errorMessage }
         }
       } catch (error: unknown) {
         console.error(error)
+        cancelPendingLeave()
         const errorMessage = error instanceof Error ? error.message : 'Unknown error'
         if (!silent) alert(`Error: ${errorMessage}`)
         return { success: false, error: errorMessage }
@@ -325,10 +339,11 @@ export function EditorPage() {
         setIsExportingProject(false)
       }
     },
-    [projectExportName],
+    [cancelPendingLeave, projectExportName, rememberSavedEdits],
   )
 
   const handleExportProjectButtonClick = useCallback(() => {
+    if (!useEditorStore.getState().videoPath || isExportingProject) return
     const originalProjectPath = useEditorStore.getState().originalProjectPath
     if (originalProjectPath) {
       void handleExportProject()
@@ -339,7 +354,7 @@ export function EditorPage() {
     setProjectNameError(null)
     setProjectNameValid(true)
     setProjectNamePopupOpen(true)
-  }, [handleExportProject])
+  }, [handleExportProject, isExportingProject])
 
   const handleConfirmProjectExport = useCallback(async () => {
     const validation = await window.electronAPI.validateProjectFolderName(projectExportName)
@@ -459,7 +474,8 @@ export function EditorPage() {
   )
 
   useKeyboardShortcuts(
-    {
+    isSettingsModalOpen || isPresetModalOpen || isExportModalOpen || isProjectNamePopupOpen || leaveAction ? {} : {
+      'ctrl+s': handleExportProjectButtonClick,
       delete: handleDeleteSelectedRegion,
       backspace: handleDeleteSelectedRegion,
       s: (e) => {
@@ -578,6 +594,7 @@ export function EditorPage() {
                 })
               }
               clearEditorHistory()
+              resetSavedEdits()
               lastProjectPayloadKeyRef.current = payloadKey
             })()
             pendingProjectLoadRef.current = { key: payloadKey, promise }
@@ -599,7 +616,7 @@ export function EditorPage() {
       window.electronAPI.editorReadyForProject()
     }
     return () => cleanup()
-  }, [loadProject, initializePresets, initializeSettings])
+  }, [loadProject, initializePresets, initializeSettings, resetSavedEdits])
 
   const getPresetButtonContent = () => {
     switch (presetSaveStatus) {
@@ -667,6 +684,7 @@ export function EditorPage() {
                       void handleConfirmProjectExport()
                     }
                     if (event.key === 'Escape' && !isExportingProject) {
+                      cancelPendingLeave()
                       setProjectNamePopupOpen(false)
                     }
                   }}
@@ -679,7 +697,10 @@ export function EditorPage() {
                 <Button
                   variant="secondary"
                   size="sm"
-                  onClick={() => setProjectNamePopupOpen(false)}
+                  onClick={() => {
+                    cancelPendingLeave()
+                    setProjectNamePopupOpen(false)
+                  }}
                   disabled={isExportingProject}
                 >
                   Cancel
@@ -735,7 +756,7 @@ export function EditorPage() {
         <Button
           variant="ghost"
           size="icon"
-          onClick={() => window.electronAPI.openRecorder()}
+          onClick={requestHome}
           aria-label="Home"
           className={cn(
             'h-8 w-8 text-muted-foreground hover:text-foreground hover:bg-accent/50 rounded-lg border border-border shadow-sm',
@@ -772,11 +793,30 @@ export function EditorPage() {
           </div>
 
           {/* Centered Title */}
-          <h1 className="text-sm font-bold text-foreground pointer-events-none tracking-tight absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2">
-            Record<span className="text-primary">SaaS</span>
-          </h1>
+          <div className="pointer-events-none absolute left-1/2 top-1/2 max-w-[32%] -translate-x-1/2 -translate-y-1/2 text-center">
+            <h1 className="truncate text-sm font-bold tracking-tight text-foreground">
+              {originalProjectPath
+                ? getMediaPathBasename(originalProjectPath)
+                : hasProject ? 'Untitled project' : <>Record<span className="text-primary">SaaS</span></>}
+            </h1>
+            {hasProject && <p className="text-[11px] text-muted-foreground" role="status">{isExportingProject ? 'Saving…' : hasUnsavedChanges ? 'Unsaved changes' : 'Saved'}</p>}
+          </div>
 
-          <div className="flex flex-1 items-center justify-end">
+          <div className="flex flex-1 items-center justify-end gap-2">
+            <SimpleTooltip content={sidebarVisible ? 'Hide inspector' : 'Show inspector'}>
+              <Button
+                variant="toolbar"
+                size="icon"
+                className="icon-hover h-8 w-8"
+                aria-label={sidebarVisible ? 'Hide inspector' : 'Show inspector'}
+                aria-controls="editor-inspector"
+                aria-expanded={sidebarVisible}
+                onClick={() => setSidebarVisible((visible) => !visible)}
+                style={{ WebkitAppRegion: 'no-drag' }}
+              >
+                <SplitView className="h-4 w-4" />
+              </Button>
+            </SimpleTooltip>
             {showCustomWindowControls ? (
               <WindowControls />
             ) : platform === 'win32' ? (
@@ -786,10 +826,10 @@ export function EditorPage() {
         </header>
 
         <div className={cn('flex flex-row-reverse flex-1 overflow-hidden', isPreviewFullScreen && 'h-full w-full')}>
-          <div
+          <div id="editor-inspector"
             className={cn(
               'w-[28rem] flex-shrink-0 bg-sidebar border-l border-sidebar-border overflow-hidden',
-              isPreviewFullScreen && 'hidden', // Hide SidePanel in fullscreen
+              (isPreviewFullScreen || !sidebarVisible) && 'hidden',
             )}
           >
             <SidePanel />
@@ -805,7 +845,8 @@ export function EditorPage() {
               <Preview videoRef={videoRef} onSeekFrame={handleSeekFrame} isTimelineScrubbing={isTimelineScrubbing} />
             </div>
             <div className={cn('flex-shrink-0', isPreviewFullScreen && 'hidden')}>
-              <PreviewControls />
+              <PreviewControls onSplit={handleSplitAtPlayhead}
+                shortcutsEnabled={!isSettingsModalOpen && !isPresetModalOpen && !isExportModalOpen && !isProjectNamePopupOpen && !leaveAction} />
             </div>
             <div
               className={cn(
@@ -818,6 +859,27 @@ export function EditorPage() {
           </div>
         </div>
 
+        <dialog
+          ref={leaveDialog}
+          aria-labelledby="leave-editor-title"
+          className="fixed inset-0 m-auto w-[calc(100%-2rem)] max-w-md overflow-hidden rounded-xl border border-border bg-card p-0 text-card-foreground shadow-2xl backdrop:bg-black/30 backdrop:backdrop-blur-[2px]"
+          onCancel={dismissLeave}
+        >
+          <div className="flex items-center gap-3 border-b border-border bg-gradient-to-r from-primary/10 via-primary/5 to-transparent p-6">
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+              <Folder className="h-5 w-5" />
+            </span>
+            <h2 id="leave-editor-title" className="text-lg font-semibold">Save changes before leaving?</h2>
+          </div>
+          <div className="flex flex-wrap justify-end gap-2 bg-muted/20 p-4">
+            <Button variant="secondary" autoFocus onClick={dismissLeave}>Cancel</Button>
+            <Button variant="outline" onClick={discardAndLeave}>Discard changes</Button>
+            <Button onClick={() => {
+              saveAndLeave()
+              handleExportProjectButtonClick()
+            }}>Save and leave</Button>
+          </div>
+        </dialog>
         <SettingsModal isOpen={isSettingsModalOpen} onClose={() => setSettingsModalOpen(false)} />
         <PresetModal isOpen={isPresetModalOpen} onClose={() => setPresetModalOpen(false)} />
         <ExportModal

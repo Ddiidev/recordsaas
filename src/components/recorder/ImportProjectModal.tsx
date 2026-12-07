@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { FileImport, Folder, Loader2, Movie, Refresh, X } from '@icons'
 import { Button } from '../ui/button'
+import { Input } from '../ui/input'
 import { cn } from '../../lib/utils'
 
 type SavedProjectListItem = {
@@ -66,6 +67,7 @@ export function ImportProjectModal({
   const [drafts, setDrafts] = useState<RecordingDraftListItem[]>([])
   const [isDraftsLoading, setIsDraftsLoading] = useState(false)
   const [draftsError, setDraftsError] = useState<string | null>(null)
+  const [search, setSearch] = useState('')
 
   const dateFormatter = useMemo(
     () =>
@@ -144,6 +146,8 @@ export function ImportProjectModal({
   if (!isOpen) return null
 
   const isBusy = isLoading || isImporting || isDraftsLoading
+  const searchTerm = search.trim().toLocaleLowerCase()
+  const matchingProjects = projects.filter((project) => project.name.toLocaleLowerCase().includes(searchTerm))
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-background/80 p-4 backdrop-blur-xl">
@@ -161,7 +165,7 @@ export function ImportProjectModal({
               </span>
               <div className="min-w-0">
                 <h2 id="import-project-title" className="text-sm font-semibold text-foreground">
-                  {view === 'drafts' ? 'Recover recording draft' : 'Import Project'}
+                  {view === 'drafts' ? 'Recover recording draft' : 'Recent projects'}
                 </h2>
                 <p
                   className="mt-0.5 truncate text-xs text-muted-foreground"
@@ -201,6 +205,17 @@ export function ImportProjectModal({
           </div>
         </div>
 
+        {view === 'saved' && (
+          <div className="border-b border-border/70 px-5 py-2.5">
+            <Input
+              type="search"
+              aria-label="Search projects"
+              placeholder="Search by project name"
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+            />
+          </div>
+        )}
         <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
           {view === 'drafts' ? (
             isLoading || isDraftsLoading ? (
@@ -270,9 +285,11 @@ export function ImportProjectModal({
                 Saved projects will appear here after they are stored in the configured RecordSaaS folder.
               </p>
             </div>
+          ) : matchingProjects.length === 0 ? (
+            <p className="py-8 text-center text-sm text-muted-foreground" role="status">No projects match your search.</p>
           ) : (
             <div className="grid gap-2">
-              {projects.map((project) => (
+              {matchingProjects.map((project) => (
                 <button
                   key={project.projectFilePath}
                   type="button"
@@ -315,34 +332,39 @@ export function ImportProjectModal({
         </div>
 
         <div className="flex items-center justify-between gap-3 border-t border-border/70 px-5 py-3">
-          <div className="flex items-center gap-4">
+          <div className="flex flex-wrap items-center gap-2">
             {view === 'drafts' ? (
-              <button
+              <Button
                 type="button"
-                className="text-xs font-medium text-muted-foreground underline-offset-4 hover:underline disabled:pointer-events-none disabled:opacity-60"
+                variant="secondary"
+                size="sm"
                 onClick={() => setView('saved')}
                 disabled={isBusy}
               >
                 Back to saved projects
-              </button>
+              </Button>
             ) : (
               <>
-                <button
+                <Button
                   type="button"
-                  className="text-xs font-medium text-primary underline-offset-4 hover:underline disabled:pointer-events-none disabled:opacity-60"
+                  variant="secondary"
+                  size="sm"
+                  className="gap-2"
                   onClick={onImportManually}
                   disabled={isBusy}
                 >
-                  Import manually
-                </button>
-                <button
+                  <Folder className="h-4 w-4" /> Open project file
+                </Button>
+                <Button
                   type="button"
-                  className="text-xs font-medium text-muted-foreground underline-offset-4 hover:underline disabled:pointer-events-none disabled:opacity-60"
+                  variant="ghost"
+                  size="sm"
+                  className="gap-2"
                   onClick={openDraftsView}
                   disabled={isBusy}
                 >
-                  Recover recording draft
-                </button>
+                  <Refresh className="h-4 w-4" /> Recover recording draft
+                </Button>
               </>
             )}
           </div>

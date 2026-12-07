@@ -62,6 +62,9 @@ export function MediaAssetsPanel() {
     floatingMonitorRegions,
     selectedRegionId,
     assetTimelineEditing,
+    takes,
+    takeModeEnabled,
+    appendImportedTake,
     addFloatingMonitor,
     updateFloatingMonitor,
     removeFloatingMonitor,
@@ -80,6 +83,9 @@ export function MediaAssetsPanel() {
       floatingMonitorRegions: state.floatingMonitorRegions,
       selectedRegionId: state.selectedRegionId,
       assetTimelineEditing: state.assetTimelineEditing,
+      takes: state.assetTimelineEditing?.mainProject.takes ?? state.takes,
+      takeModeEnabled: state.takeModeEnabled,
+      appendImportedTake: state.appendImportedTake,
       addFloatingMonitor: state.addFloatingMonitor,
       updateFloatingMonitor: state.updateFloatingMonitor,
       removeFloatingMonitor: state.removeFloatingMonitor,
@@ -232,14 +238,17 @@ export function MediaAssetsPanel() {
                         {monitor.duration > 0 ? formatTime(monitor.duration, true) : 'Loading duration...'}
                       </p>
                     </div>
-                    <button
+                    <Button
                       type="button"
+                      variant="ghost"
+                      size="icon"
                       onClick={() => removeFloatingMonitor(monitor.id)}
-                      className="flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                      disabled={takes.some((take) => take.source.kind === 'imported-video' && take.source.assetId === monitor.id)}
+                      className="h-8 w-8 shrink-0 text-muted-foreground hover:text-destructive"
                       aria-label={`Remove ${monitor.name}`}
                     >
                       <Trash className="h-4 w-4" />
-                    </button>
+                    </Button>
                   </div>
                   <div className="relative mt-3">
                     {isVideo ? (
@@ -273,19 +282,26 @@ export function MediaAssetsPanel() {
                   <Button
                     variant="outline"
                     onClick={() => beginAssetTimelineEdit(monitor.id)}
-                    className="mt-3 w-full gap-2 border-violet-500/30 hover:bg-violet-500/10"
+                    className="mt-3 w-full gap-2"
                   >
-                    <Video className="h-4 w-4 text-violet-500 dark:text-violet-300" />
+                    <Video className="h-4 w-4 text-primary" />
                     Edit copy in timeline
                   </Button>
                   <Button
                     variant="outline"
                     onClick={() => addFloatingMonitorRegion(monitor.id, { startTime: currentTime })}
                     disabled={monitor.timelineDuration <= 0}
-                    className="mt-2 w-full gap-2 border-violet-500/30 hover:bg-violet-500/10"
+                    className="mt-2 w-full gap-2"
                   >
                     Add monitor to main timeline
                   </Button>
+                  {isVideo && monitor.isSeekableProxy && !assetTimelineEditing && (
+                    <Button variant="outline" className="mt-2 w-full gap-2" disabled={!takeModeEnabled || monitor.duration < 0.1}
+                      title={takeModeEnabled ? 'Append after the last take' : 'Enable Take Mode to append video'}
+                      onClick={() => appendImportedTake(monitor.id)}>
+                      <Video className="h-4 w-4 text-primary" /> Append as take
+                    </Button>
+                  )}
                 </div>
               )
             })

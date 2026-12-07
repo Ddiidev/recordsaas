@@ -472,6 +472,12 @@ export const MCP_OPERATIONS: Record<string, Operation> = {
     schema: z.strictObject({ direction: z.enum(['previous', 'next']) }),
     example: { direction: 'next' },
   },
+  'playback.editPoint': {
+    topic: 'playback',
+    description: 'Jump to the next or previous cut or take boundary in the active timeline.',
+    schema: z.strictObject({ direction: z.enum(['previous', 'next']) }),
+    example: { direction: 'next' },
+  },
   'history.undo': {
     topic: 'playback',
     description: 'Undo one editor history entry.',
@@ -497,6 +503,25 @@ export const MCP_OPERATIONS: Record<string, Operation> = {
     }),
     example: { factor: 2 },
     effects: 'Absolute viewport scale from 1× to 100× in 0.5× steps; this never changes video zoom.',
+  },
+  'timeline.fit': {
+    topic: 'timeline',
+    description: 'Fit the active timeline to the viewport and scroll to the beginning.',
+    schema: z.strictObject({}),
+    example: {},
+  },
+  'timeline.cutRange': {
+    topic: 'timeline',
+    description: 'Remove a range in active timeline seconds. Existing cuts are skipped and other regions are preserved.',
+    schema: z.strictObject({ start: nonNegative, end: nonNegative }),
+    example: { start: 2, end: 4.5 },
+    effects: 'Creates native cut regions in one undo step. Use composition seconds in Take Mode.',
+  },
+  'timeline.cutRanges': {
+    topic: 'timeline',
+    description: 'Apply multiple reviewed ranges as one undoable cut operation.',
+    schema: z.strictObject({ ranges: z.array(z.strictObject({ start: nonNegative, end: nonNegative })).min(1).max(500) }),
+    example: { ranges: [{ start: 2, end: 4.5 }, { start: 8, end: 9 }] },
   },
   'timeline.lane.add': {
     topic: 'timeline',
@@ -643,6 +668,13 @@ export const MCP_OPERATIONS: Record<string, Operation> = {
       audioMode: z.enum(['session', 'source', 'none']).optional(),
     }),
     example: { id: 'take-123', source: { kind: 'recording-screen' }, sourceDuration: 24, audioMode: 'session' },
+  },
+  'take.append': {
+    topic: 'takes',
+    description: 'Append a prepared video asset at the end of the main Take Mode timeline.',
+    schema: z.strictObject({ assetId: id, audioMode: z.enum(['source', 'none']).optional() }),
+    example: { assetId: 'monitor-video', audioMode: 'source' },
+    effects: 'Import the video with monitor.import and prepareForTake first. Selects the new take without changing previous take timing.',
   },
   'take.rename': {
     topic: 'takes',
@@ -820,6 +852,18 @@ export const MCP_OPERATIONS: Record<string, Operation> = {
       offsetMs: z.number().finite().min(-10000).max(10000),
     }),
     example: { source: 'webcam', offsetMs: 120 },
+  },
+  'audio.previewSilence': {
+    topic: 'audio',
+    description: 'Analyze recorded audio and return proposed cut ranges without changing the timeline.',
+    schema: z.strictObject({
+      source: z.enum(['recording', 'systemAudio']).default('recording'),
+      thresholdDb: z.number().finite().min(-80).max(-10).default(-35),
+      minimumSilenceSeconds: z.number().finite().min(0.1).max(30).default(0.5),
+      paddingSeconds: z.number().finite().min(0).max(1).default(0.12),
+    }),
+    example: { source: 'recording', thresholdDb: -35, minimumSilenceSeconds: 0.5, paddingSeconds: 0.12 },
+    longRunning: true,
   },
   'audio.removeSilence': {
     topic: 'audio',

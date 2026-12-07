@@ -101,6 +101,7 @@ const SettingsView = ({
   const [settings, setSettings] = useState<ExportSettings>(DEFAULT_EXPORT_SETTINGS)
   const [isGpuEnabled, setIsGpuEnabled] = useState(true)
   const sourceProbeKeyRef = useRef<string | null>(null)
+  const [sourceFps, setSourceFps] = useState<{ path: string; fps: number } | null>(null)
 
   useEffect(() => {
     let isMounted = true
@@ -127,6 +128,8 @@ const SettingsView = ({
   }, [])
 
   const [outputPath, setOutputPath] = useState('')
+  const [approvedPath, setApprovedPath] = useState<string | null>(null)
+  const [exportPathError, setExportPathError] = useState('')
   const { originalProjectPath, duration, cutRegions, speedRegions, videoDimensions, videoPath } = useEditorStore(
     (state) => ({
       originalProjectPath: state.originalProjectPath,
@@ -165,6 +168,7 @@ const SettingsView = ({
       try {
         const sourceInfo = await window.electronAPI.probeExportSourceVideoInfo(videoPath)
         if (cancelled || !sourceInfo?.fps) return
+        setSourceFps({ path: videoPath, fps: sourceInfo.fps })
 
         const effectiveFps: ExportSettings['fps'] = sourceInfo.fps > 30.5 ? 60 : 30
         setSettings((prev) => {
@@ -192,6 +196,9 @@ const SettingsView = ({
   }, [settings.adaptiveRender, videoPath])
 
   useEffect(() => {
+    let active = true
+    setApprovedPath(null)
+    setExportPathError('')
     const setDefaultPath = async () => {
       try {
         const filename = generateFilename(settings.format)
@@ -201,39 +208,59 @@ const SettingsView = ({
           filename,
         })
 
+        if (!active) return
         if (resolvedPath.success && resolvedPath.outputPath) {
           setOutputPath(resolvedPath.outputPath)
         } else {
-          setOutputPath(filename)
+          setOutputPath('')
+          setExportPathError(resolvedPath.error || 'Choose an output file.')
         }
       } catch (error) {
         console.error('Failed to get path, falling back to relative path.', error)
-        setOutputPath(generateFilename(settings.format))
+        if (!active) return
+        setOutputPath('')
+        setExportPathError('Choose an output file.')
       }
     }
 
     setDefaultPath()
+    return () => { active = false }
   }, [settings.format, originalProjectPath])
 
   const adaptiveResolutionLabel =
     videoDimensions.width > 0 && videoDimensions.height > 0
       ? `${videoDimensions.width}x${videoDimensions.height}`
       : 'source size'
+  const effectiveSourceFps = sourceFps?.path === videoPath ? sourceFps?.fps : undefined
+
+  const chooseOutput = async () => {
+    try {
+      const result = await window.electronAPI.showSaveDialog({
+        title: 'Choose export destination',
+        defaultPath: outputPath || generateFilename(settings.format),
+        filters: [{ name: settings.format.toUpperCase(), extensions: [settings.format] }],
+        properties: ['showOverwriteConfirmation', 'createDirectory'],
+      })
+      if (result.canceled || !result.filePath) return
+      const extension = `.${settings.format}`
+      const exactPath = result.filePath.toLowerCase().endsWith(extension)
+      setOutputPath(exactPath ? result.filePath : result.filePath + extension)
+      setApprovedPath(exactPath ? result.filePath : null)
+      setExportPathError('')
+    } catch (error) {
+      setExportPathError(error instanceof Error ? error.message : 'Could not open the save dialog.')
+    }
+  }
 
   const handleStartClick = async () => {
-    const currentFilename = outputPath.split(/[\\/]/).pop() || generateFilename(settings.format)
-    let nextOutputPath = outputPath
-    try {
-      const resolvedPath = await window.electronAPI.resolveExportOutputPath({
-        projectFolder: originalProjectPath || null,
-        filename: currentFilename,
-      })
-      nextOutputPath = resolvedPath.success && resolvedPath.outputPath ? resolvedPath.outputPath : outputPath
-    } catch (error) {
-      console.error('Failed to refresh export output path:', error)
+    if (!outputPath) return
+    const destination = await window.electronAPI.statFile(outputPath).catch(() => null)
+    if (destination && !destination.isFile) {
+      setExportPathError('Choose a file name instead of a folder.')
+      return
     }
-    setOutputPath(nextOutputPath)
-    onStartExport(settings, nextOutputPath)
+    if (destination && approvedPath !== outputPath && !window.confirm('Replace the existing video?')) return
+    onStartExport(settings, outputPath)
   }
 
   return (
@@ -305,7 +332,7 @@ const SettingsView = ({
               />
             </div>
           </SettingRow>
-          <SettingRow label="Resolution">
+          {!settings.adaptiveRender && <SettingRow label="Resolution">
             <Select
               value={settings.resolution}
               onValueChange={(value) => handleValueChange('resolution', value as ExportSettings['resolution'])}
@@ -322,7 +349,7 @@ const SettingsView = ({
                 <SelectItem value="2k">{RESOLUTION_LABELS['2k']}</SelectItem>
               </SelectContent>
             </Select>
-          </SettingRow>
+          </SettingRow>}
           <SettingRow label="Quality">
             <Select value={settings.quality} onValueChange={(value) => handleValueChange('quality', value)}>
               <SelectTrigger>
@@ -361,7 +388,7 @@ const SettingsView = ({
               </span>
             </div>
           )}
-          <SettingRow label="FPS">
+          {!settings.adaptiveRender && <SettingRow label="FPS">
             <Select
               value={String(settings.fps)}
               onValueChange={(value) => handleValueChange('fps', Number(value) as 30 | 60)}
@@ -375,21 +402,32 @@ const SettingsView = ({
                 <SelectItem value="60">60 FPS</SelectItem>
               </SelectContent>
             </Select>
-          </SettingRow>
+          </SettingRow>}
           <SettingRow label="Output File">
             <div className="w-full flex items-center gap-2">
               <div className="flex-1 min-w-0">
                 <Input
+                  aria-label="Export output path"
                   value={outputPath}
+                  title={outputPath}
                   readOnly
                   placeholder="Loading default path..."
-                  className="w-full h-9 bg-background text-foreground"
+                  className="h-9"
                 />
               </div>
+              <Button variant="secondary" className="shrink-0 gap-2" onClick={() => void chooseOutput()}>
+                <Folder className="h-4 w-4" /> Choose file
+              </Button>
             </div>
           </SettingRow>
+          {exportPathError && <p className="text-sm text-destructive" role="alert">{exportPathError}</p>}
           <div className="flex items-center justify-between p-3 bg-muted/50 rounded-lg border border-border mt-4">
-            <span className="text-sm font-medium text-foreground">Estimated Duration</span>
+            <span className="text-sm font-medium text-foreground">
+              {settings.format.toUpperCase()} · {settings.adaptiveRender ? adaptiveResolutionLabel : RESOLUTION_LABELS[settings.resolution]}
+              {' · '}{settings.adaptiveRender
+                ? effectiveSourceFps ? `${Math.min(60, Number(effectiveSourceFps.toFixed(2)))} FPS` : 'Source FPS'
+                : `${settings.fps} FPS`}
+            </span>
             <span className="text-sm font-bold text-primary tabular-nums">{formatTime(estimatedDuration, true)}</span>
           </div>
         </div>

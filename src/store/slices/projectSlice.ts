@@ -43,6 +43,7 @@ import { normalizeMediaPath, resolveProjectMediaPath, toMediaUrl } from '../../l
 import { findEditedMonitorClone, normalizeAssetTimelineMonitorRegions } from '../../lib/floating-monitor'
 import {
   createTakesFromBoundaries,
+  TAKE_MIN_DURATION,
   deleteTake as deleteTakeFromEdl,
   duplicateTake as duplicateTakeInEdl,
   getTakeCompositionDuration,
@@ -1745,6 +1746,8 @@ export const createProjectSlice: Slice<ProjectState, ProjectActions> = (set, get
   },
   removeFloatingMonitor: (id) => {
     set((state) => {
+      const projectTakes = state.assetTimelineEditing?.mainProject.takes ?? state.takes
+      if (projectTakes.some((take) => take.source.kind === 'imported-video' && take.source.assetId === id)) return
       const removedRegionIds = new Set<string>()
       const timelines = [
         { floatingMonitorRegions: state.floatingMonitorRegions, swapRegions: state.swapRegions },
@@ -2105,6 +2108,35 @@ export const createProjectSlice: Slice<ProjectState, ProjectActions> = (set, get
       state.duration = getTakeCompositionDuration(state.takes, state.takeTransitions)
       reconcileAutoZoomRegionsForTakes(state)
     })
+  },
+  appendImportedTake: (assetId, audioMode) => {
+    const state = get()
+    const asset = state.floatingMonitors[assetId]
+    if (!state.takeModeEnabled || state.assetTimelineEditing) throw new Error('Enable Take Mode on the main timeline first.')
+    if (!asset || asset.kind !== 'video' || !asset.isSeekableProxy || !Number.isFinite(asset.duration) || asset.duration < TAKE_MIN_DURATION) {
+      throw new Error('Choose a video prepared for take editing.')
+    }
+    const take: TakeClip = {
+      id: createTakeId(),
+      name: asset.originalName || asset.name,
+      source: { kind: 'imported-video', assetId },
+      sourceStart: 0,
+      duration: asset.duration,
+      audioMode: audioMode ?? (asset.hasAudioTrack ? 'source' : 'none'),
+      volume: 1,
+      isMuted: false,
+    }
+    set((draft) => {
+      const start = draft.duration
+      draft.takes.push(take)
+      draft.duration = getTakeCompositionDuration(draft.takes, draft.takeTransitions)
+      draft.selectedTakeId = take.id
+      draft.selectedRegionId = null
+      draft.isPlaying = false
+      draft.currentTime = start
+      reconcileAutoZoomRegionsForTakes(draft)
+    })
+    return take
   },
   replaceTake: (id, source: TakeSourceRef, sourceDuration: number, audioMode?: TakeAudioMode) => {
     set((state) => {

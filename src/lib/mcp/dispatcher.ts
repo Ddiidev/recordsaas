@@ -1,5 +1,5 @@
 import type { ExportSettings } from '../../components/editor/ExportModal'
-import { beginEditorHistoryBatch, finishEditorHistoryBatch, useEditorStore } from '../../store/editorStore'
+import { beginEditorHistoryBatch, finishEditorHistoryBatch, fitEditorTimeline, useEditorStore } from '../../store/editorStore'
 import type { EditorActions, EditorState, TimelineRegion } from '../../types'
 import type { McpEditorRequest, McpEditorResponse } from '../../types/mcp'
 import {
@@ -13,6 +13,8 @@ import {
 import { CONTENT_ROOT_LANE_ID, buildTimelineSegments } from '../timeline-lanes'
 import { positionTakes } from '../takes'
 import { toMediaUrl } from '../media-url'
+import { analyzeSilence, defaultSilenceSettings } from '../silence-edit'
+import { findEditPoint, roundMilliseconds } from '../timeline-edits'
 
 type EditorStateWithActions = ReturnType<typeof useEditorStore.getState>
 type McpDispatchCallbacks = {
@@ -122,6 +124,7 @@ const requireContext = (state: EditorState, operation: string, contextId?: strin
       'take.trim',
       'take.move',
       'take.duplicate',
+      'take.append',
       'take.replaceSource',
       'take.rename',
       'take.delete',
@@ -163,35 +166,6 @@ const getNewKey = (before: Record<string, unknown>, after: Record<string, unknow
   if (!key) throw new Error(`${label} was not created. Check timeline duration, source media and lane constraints.`)
   return key
 }
-
-type TimeInterval = { start: number; end: number }
-
-const mergeIntervals = (intervals: TimeInterval[]): TimeInterval[] =>
-  intervals
-    .filter((interval) => Number.isFinite(interval.start) && Number.isFinite(interval.end) && interval.end > interval.start)
-    .sort((a, b) => a.start - b.start)
-    .reduce((merged, interval) => {
-      const previous = merged[merged.length - 1]
-      if (previous && interval.start <= previous.end) previous.end = Math.max(previous.end, interval.end)
-      else merged.push({ ...interval })
-      return merged
-    }, [] as TimeInterval[])
-
-const subtractIntervals = (intervals: TimeInterval[], excluded: TimeInterval[]): TimeInterval[] => {
-  let remaining = mergeIntervals(intervals)
-  for (const cut of mergeIntervals(excluded)) {
-    remaining = remaining.flatMap((interval) => {
-      if (cut.end <= interval.start || cut.start >= interval.end) return [interval]
-      const fragments: TimeInterval[] = []
-      if (cut.start > interval.start) fragments.push({ start: interval.start, end: cut.start })
-      if (cut.end < interval.end) fragments.push({ start: cut.end, end: interval.end })
-      return fragments
-    })
-  }
-  return remaining
-}
-
-const roundMilliseconds = (value: number): number => Math.round(value * 1000) / 1000
 
 const getRegionCollection = (state: EditorState, type: TimelineRegion['type']): Record<string, TimelineRegion> => {
   switch (type) {
@@ -442,6 +416,25 @@ const executeOperation = async (
       temporal.redo()
       return { applied: true, contextId: getContextId(get()) }
     }
+    case 'playback.editPoint': {
+      const current = get()
+      const time = findEditPoint(current, args.direction as 'previous' | 'next')
+      if (time !== undefined) current.setCurrentTime(time)
+      return { currentTime: get().currentTime, moved: time !== undefined, contextId: getContextId(get()) }
+    }
+    case 'timeline.cutRange':
+    case 'timeline.cutRanges': {
+      const current = get()
+      const ranges = (operation === 'timeline.cutRange' ? [args] : args.ranges) as { start: number; end: number }[]
+      if (ranges.some(({ start, end }) => end <= start || end > current.duration)) {
+        throw new Error('Choose valid ranges within the timeline.')
+      }
+      const createdCuts = current.cutRanges(ranges)
+      return { createdCuts, contextId: getContextId(get()) }
+    }
+    case 'timeline.fit':
+      fitEditorTimeline()
+      return { timelineZoom: get().timelineZoom, contextId: getContextId(get()) }
     case 'timeline.zoom':
       await callAction('setTimelineZoom', Number(args.factor))
       return { timelineZoom: get().timelineZoom, contextId: getContextId(get()) }
@@ -636,16 +629,23 @@ const executeOperation = async (
         contextId: getContextId(get()),
       }
     }
+    case 'take.append': {
+      const current = get()
+      const take = current.appendImportedTake(String(args.assetId), args.audioMode as 'source' | 'none' | undefined)
+      return { take, duration: get().duration, contextId: getContextId(get()) }
+    }
     case 'take.replaceSource': {
       if (!get().takes.some((take) => take.id === id)) throw new Error(`Unknown take "${id}".`)
       const source = args.source as { kind: string; assetId?: string }
+      let sourceDuration = Number(args.sourceDuration)
       if (source.kind === 'imported-video') {
         const asset = get().floatingMonitors[source.assetId || '']
-        if (!asset || asset.kind !== 'video' || !asset.isSeekableProxy)
+        if (!asset || asset.kind !== 'video' || !asset.isSeekableProxy || !(asset.duration > 0))
           throw new Error('Imported take sources must reference a prepared seekable video monitor asset.')
+        sourceDuration = Math.min(sourceDuration, asset.duration)
       }
       const before = get().takes.find((take) => take.id === id)
-      await callAction('replaceTake', id, source, args.sourceDuration, args.audioMode)
+      await callAction('replaceTake', id, source, sourceDuration, args.audioMode)
       const take = get().takes.find((candidate) => candidate.id === id)
       if (!take) throw new Error(`Take "${id}" could not change source.`)
       if (
@@ -800,97 +800,16 @@ const executeOperation = async (
             : current.webcamSyncOffsetMs
       return { source: args.source, offsetMs, contextId: getContextId(current) }
     }
+    case 'audio.previewSilence':
     case 'audio.removeSilence': {
-      const current = get()
-      if (current.assetTimelineEditing) throw new Error('Silence removal is available only on the main project timeline.')
-
-      const source = args.source as 'recording' | 'systemAudio'
-      const filePath = source === 'recording' ? current.audioPath : current.systemAudioPath
-      if (!filePath) throw new Error(`The project has no ${source === 'recording' ? 'recorded microphone' : 'computer-audio'} file.`)
-
-      const thresholdDb = Number(args.thresholdDb)
-      const minimumSilenceSeconds = Number(args.minimumSilenceSeconds)
-      const paddingSeconds = Number(args.paddingSeconds)
-      const detection = await window.electronAPI.detectMcpAudioSilences({
-        filePath,
-        thresholdDb,
-        minimumSilenceSeconds,
-      })
-      const sourceOffsetSeconds =
-        Math.max(0, current.captureSourceOffsetsMs?.[source] || 0) / 1000 +
-        (source === 'recording' ? current.recordingSyncOffsetMs : current.systemAudioSyncOffsetMs) / 1000
-
-      const candidates: TimeInterval[] = []
-      if (current.takeModeEnabled) {
-        if (current.takeTransitions.length > 0) {
-          throw new Error('Remove silence only after clearing Take Mode transitions; overlapping audio sources cannot be cut safely.')
-        }
-        let hasSessionAudio = false
-        for (const positioned of positionTakes(current.takes, current.takeTransitions)) {
-          const take = positioned.take
-          if (take.audioMode !== 'session' || take.isMuted || take.volume <= 0) continue
-          hasSessionAudio = true
-          const sessionAudioStart = take.sessionAudioStart ?? take.sourceStart
-          for (const silence of detection.silences) {
-            const start =
-              positioned.start + silence.startSeconds + paddingSeconds - sourceOffsetSeconds - sessionAudioStart
-            const end =
-              positioned.start + silence.endSeconds - paddingSeconds - sourceOffsetSeconds - sessionAudioStart
-            candidates.push({
-              start: Math.max(positioned.start, 0, start),
-              end: Math.min(positioned.end, current.duration, end),
-            })
-          }
-        }
-        if (!hasSessionAudio) throw new Error('Take Mode has no audible session-audio source to analyze.')
-      } else {
-        for (const silence of detection.silences) {
-          candidates.push({
-            start: Math.max(0, silence.startSeconds + paddingSeconds - sourceOffsetSeconds),
-            end: Math.min(current.duration, silence.endSeconds - paddingSeconds - sourceOffsetSeconds),
-          })
-        }
+      const preview = await analyzeSilence(args as typeof defaultSilenceSettings)
+      const { source, detectedSilenceCount, ranges, removableSeconds } = preview
+      if (operation === 'audio.previewSilence') {
+        return { source, detectedSilenceCount, ranges, removableSeconds, contextId: getContextId(get()) }
       }
-
-      const existingCuts = Object.values(current.cutRegions).map((region) => ({
-        start: Math.max(0, region.startTime),
-        end: Math.min(current.duration, region.startTime + region.duration),
-      }))
-      const requestedCuts = subtractIntervals(mergeIntervals(candidates), existingCuts).filter(
-        (interval) => interval.end - interval.start >= 0.1,
-      )
-      if (requestedCuts.length === 0) {
-        return {
-          source,
-          detectedSilenceCount: detection.silences.length,
-          createdCuts: [],
-          removedSeconds: 0,
-          contextId: getContextId(current),
-        }
-      }
-
-      const createdIds: string[] = []
-      const createdCuts: Array<{ id: string; startTime: number; duration: number }> = []
-      try {
-        for (const interval of requestedCuts) {
-          const startTime = roundMilliseconds(interval.start)
-          const duration = roundMilliseconds(interval.end - interval.start)
-          if (duration < 0.1) continue
-          const before = get().cutRegions
-          await callAction('addCutRegion', { startTime, duration, laneId: CONTENT_ROOT_LANE_ID })
-          const id = getNewKey(before, get().cutRegions, 'Silence cut')
-          createdIds.push(id)
-          createdCuts.push({ id, startTime: get().cutRegions[id].startTime, duration: get().cutRegions[id].duration })
-        }
-      } catch (error) {
-        for (const id of createdIds) await callAction('deleteRegion', id)
-        throw error
-      }
-
+      const createdCuts = preview.apply().map(({ id, startTime, duration }) => ({ id, startTime, duration }))
       return {
-        source,
-        detectedSilenceCount: detection.silences.length,
-        createdCuts,
+        source, detectedSilenceCount, createdCuts,
         removedSeconds: roundMilliseconds(createdCuts.reduce((total, cut) => total + cut.duration, 0)),
         contextId: getContextId(get()),
       }
@@ -947,7 +866,7 @@ const executeOperation = async (
       const { monitor } = ensureExists(id)
       if (!monitor) throw new Error(`Unknown monitor asset "${id}".`)
       await callAction('removeFloatingMonitor', id)
-      if (get().floatingMonitors[id]) throw new Error(`Monitor asset "${id}" could not be removed.`)
+      if (get().floatingMonitors[id]) throw new Error(`Monitor asset "${id}" is still used by a take.`)
       return { removedMonitorId: id, removedInstancesAndDependentSwaps: true, contextId: getContextId(get()) }
     }
     case 'monitor.edit.begin': {
@@ -1016,6 +935,9 @@ const executeCommandQueued = (
   callbacks: McpDispatchCallbacks,
 ) => {
   const next = commandQueue.then(async () => {
+    if (operation === 'audio.previewSilence' || operation === 'audio.removeSilence') {
+      return executeOperation(operation, contextId, args, jobId, callbacks)
+    }
     beginEditorHistoryBatch()
     try {
       return await executeOperation(operation, contextId, args, jobId, callbacks)

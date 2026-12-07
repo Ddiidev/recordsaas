@@ -56,6 +56,8 @@ Local MCP editor bridge:
 - Each MCP command forms one complete Zundo entry; pending native history is flushed before execution and cleared on project load. Imported assets must remain available to undo history and other monitor timelines. Preview temporarily disables background throttling so a minimized/occluded editor can still render its requested frame.
 - Validation: `npm run build` then `npm run verify:mcp` runs the actual Electron Main/preload/renderer with isolated settings, local media and an SDK client. Successful MP4 rendering and cancellation require no account or server.
 - Time contract: source seconds describe original media, Take Mode composition seconds follow ordered EDL and transitions, and output seconds follow cuts/speed. Take positions are derived; never pass destination positions. A cut hides visual/audio/effect output across that interval while authored overlapping regions remain in state. Trim changes a source window; deleting a take ripples the EDL.
+- Timeline and MCP share the same range cut action. `timeline.cutRanges` applies reviewed ranges in one undo entry, `timeline.fit` restores the viewport, and `playback.editPoint` navigates cut and take boundaries. `take.append` adds a prepared video asset at the end of the main take sequence and keeps its asset available while referenced.
+- `audio.previewSilence` reports intervals without editing. The Audio panel can review and deselect ranges before applying. `audio.removeSilence` remains a direct apply command. Both use the same analysis and reject overlapping Take Mode transitions.
 - `timeline.zoom` changes viewport scale (1×–100×); zoom regions change the rendered image. Zoom pan coordinates are centered fractions `[-0.5,0.5]`. Monitor asset identity differs from each floating-monitor region instance; first nested edit creates/reuses the `<name> Edit` copy. Only `Content Root` may hold cuts/change-sound; lane order defines overlay precedence. Global recording/system gain is linear 0–1.5; media/per-region gain is 0–1. Recording/system positive sync offsets delay, webcam positive offset advances; offsets are milliseconds.
 
 ## 3. Code Map (Where to Read First)
@@ -143,6 +145,7 @@ Icons: `src/components/ui/icons.tsx` via `@icons`. Family: Iconoir (no mixing). 
 
 Component defaults (see source files for exact values):
 - Buttons: `src/components/ui/button-variants.ts` — variants `default`/`secondary`/`outline`/`ghost`/`toolbar`; sizes `default h-9`/`sm h-8`/`lg h-10`/`icon h-9`.
+- Timeline actions use `ToolbarButton`, built on the shared `toolbar` variant with 32px controls. Use the shared context menu for overflow actions and keep the aspect selector with the preview controls.
 - Input: `h-11 rounded-lg`. Select default `h-11`; minimal `h-9 border-border/40`.
 - Slider track `h-2`; handle `w-[18px] h-[18px]`. Switch root `h-6 w-11`; thumb `h-4 w-4`.
 - Collapse: `rounded-lg border bg-card`, trigger hover `bg-accent`. Context menu: translucent dark (`bg-zinc-900/60`); lane menu: themed `bg-card/95`. Tooltip: `rounded-md px-3 py-1.5`. Motion: 100-300ms color/opacity/transform.

@@ -15,6 +15,7 @@ import { Button } from '../../ui/button'
 import { cn } from '../../../lib/utils'
 import { DEFAULTS } from '../../../lib/constants'
 import { audioVolumeSettingToBoostDb } from '../../../lib/audio-volume'
+import { SilenceEditor } from './SilenceEditor'
 
 const SYNC_OFFSET = { min: -2000, max: 2000, step: 10, defaultValue: 0 }
 
@@ -295,6 +296,7 @@ export function AudioSettings() {
             )}
           </div>
         )}
+        <SilenceEditor />
       </div>
     </div>
   )
