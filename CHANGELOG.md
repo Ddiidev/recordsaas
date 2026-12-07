@@ -1,3 +1,10 @@
+# [2.11.0](https://github.com/Ddiidev/recordsaas/compare/v2.10.1...v2.11.0) (2026-12-07)
+
+
+### Features
+
+* **editor:** improve desktop workflows and MCP editing ([c882e98](https://github.com/Ddiidev/recordsaas/commit/c882e98a6f14116c61c7a7fc366185675a11a8c5))
+
 ## [2.10.1](https://github.com/Ddiidev/recordsaas/compare/v2.10.0...v2.10.1) (2026-12-07)
 
 
