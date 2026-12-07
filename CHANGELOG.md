@@ -1,3 +1,10 @@
+# [2.10.0](https://github.com/Ddiidev/recordsaas/compare/v2.9.0...v2.10.0) (2026-12-07)
+
+
+### Features
+
+* **desktop:** enable offline export and speed up startup ([9879a19](https://github.com/Ddiidev/recordsaas/commit/9879a196a99767dcb0a2e752eb554fc685bb053b))
+
 # [2.9.0](https://github.com/Ddiidev/recordsaas/compare/v2.8.1...v2.9.0) (2026-12-02)
 
 
