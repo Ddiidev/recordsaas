@@ -4,7 +4,7 @@ import fsSync from 'node:fs'
 import path from 'node:path'
 import http from 'node:http'
 import { spawnSync } from 'node:child_process'
-import { app, protocol, net, clipboard } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, net, protocol } from 'electron'
 import { pathToFileURL } from 'node:url'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
@@ -176,6 +176,72 @@ async function run() {
         }
         assert.fail(message)
       }
+      const { PRELOAD_SCRIPT, RENDERER_DIST } = await import('../electron/main/lib/constants.ts')
+      const recoveryBuild = path.join(sandbox, 'editor-recovery')
+      await fs.cp(RENDERER_DIST, recoveryBuild, { recursive: true })
+      const recoveryAssets = path.join(recoveryBuild, 'assets')
+      const editorChunk = (await fs.readdir(recoveryAssets)).find((name) => /^EditorPage-.*\.js$/.test(name))
+      assert.ok(editorChunk)
+      const chunkPath = path.join(recoveryAssets, editorChunk)
+      await fs.rename(chunkPath, `${chunkPath}.disabled`)
+      const recoveryWindow = new BrowserWindow({ show: false, webPreferences: { preload: PRELOAD_SCRIPT } })
+      try {
+        const recoveryUi = (code) => recoveryWindow.webContents.executeJavaScript(code, true)
+        await recoveryWindow.loadFile(path.join(recoveryBuild, 'index.html'), { hash: 'editor' })
+        await waitFor(
+          () => recoveryUi('document.querySelector(\'[role="alert"]\')?.textContent.includes("editor could not load")'),
+          'Editor did not show a recovery action when its module was missing',
+        )
+        await fs.rename(`${chunkPath}.disabled`, chunkPath)
+        await recoveryUi('Array.from(document.querySelectorAll("button")).find(b => b.textContent === "Reload Editor").click()')
+        await waitFor(
+          () => recoveryUi('Boolean(document.querySelector(\'button[aria-label="Open Settings"]\'))').catch(() => false),
+          'Editor reload did not recover',
+        )
+      } finally {
+        recoveryWindow.destroy()
+      }
+      console.log('[verify-mcp] Editor recovered after a failed module load.')
+
+      const saveFolder = path.join(sandbox, 'projects', 'Safe save')
+      const oldData = JSON.stringify({ name: 'Previous project' })
+      const newData = JSON.stringify({ name: 'Updated project' })
+      const save = (data, files, options = {}) => renderer(
+        `window.electronAPI.saveProject(...${JSON.stringify([saveFolder, data, files, options])})`,
+      )
+      const savedMetadata = path.join(saveFolder, 'project.rsproj')
+      const savedAudio = path.join(saveFolder, path.basename(audio))
+      const missing = path.join(sandbox, 'missing.wav')
+      assert.equal((await save(oldData, [audio])).success, true)
+      assert.equal((await save(newData, [image, missing])).success, false)
+      assert.equal(await fs.readFile(savedMetadata, 'utf8'), oldData)
+      await assert.rejects(fs.access(path.join(saveFolder, path.basename(image))), { code: 'ENOENT' })
+      const blockedMediaDestination = path.join(saveFolder, path.basename(image))
+      const incoming = path.join(sandbox, 'incoming')
+      await fs.mkdir(incoming)
+      await fs.mkdir(blockedMediaDestination)
+      const changedAudio = path.join(incoming, path.basename(audio))
+      await fs.writeFile(changedAudio, 'replacement audio')
+      assert.equal((await save(newData, [changedAudio, image])).success, false)
+      assert.equal(await fs.readFile(savedMetadata, 'utf8'), oldData)
+      assert.deepEqual(await fs.readFile(savedAudio), await fs.readFile(audio))
+      await fs.rmdir(blockedMediaDestination)
+      const originalDialog = dialog.showMessageBox
+      try {
+        dialog.showMessageBox = async () => ({ response: 1 })
+        assert.equal((await save(newData, [missing], { confirmReplaceExisting: true })).success, false)
+        assert.equal(await fs.readFile(savedMetadata, 'utf8'), oldData)
+        assert.deepEqual(await fs.readFile(savedAudio), await fs.readFile(audio))
+        assert.equal((await save(newData, [savedAudio, image])).success, true)
+        assert.equal(await fs.readFile(savedMetadata, 'utf8'), newData)
+        assert.equal((await save(oldData, [video], { confirmReplaceExisting: true })).success, true)
+        assert.equal(await fs.readFile(savedMetadata, 'utf8'), oldData)
+        await assert.rejects(fs.access(savedAudio), { code: 'ENOENT' })
+      } finally {
+        dialog.showMessageBox = originalDialog
+      }
+      console.log('[verify-mcp] Failed project saves preserved existing media and metadata; update and replacement succeeded.')
+
       await renderer(`document.querySelector('button[aria-label="Open Settings"]').click()`)
       await waitFor(
         () =>
@@ -389,12 +455,23 @@ async function run() {
       const exported = await longCommand('export.start', exportArgs)
       assert.equal(exported.success, true)
       assert.ok((await fs.stat(exportArgs.outputPath)).size > 1000)
-      const cancelledJob = (
-        await command('export.start', { ...exportArgs, outputPath: path.join(sandbox, 'cancelled.mp4') })
-      ).jobId
+      const previousExport = await fs.readFile(exportArgs.outputPath)
+      const cancelledJob = (await command('export.start', exportArgs)).jobId
       await command('job.cancel', { jobId: cancelledJob })
       await finishJob(cancelledJob, 'cancelled')
-      console.log('[verify-mcp] Offline MP4 export and cancellation passed without account authorization.')
+      assert.deepEqual(await fs.readFile(exportArgs.outputPath), previousExport)
+      assert.equal((await longCommand('export.start', exportArgs)).success, true)
+      const blockedExportPath = path.join(sandbox, 'blocked-export.mp4')
+      await fs.mkdir(blockedExportPath)
+      const failedExport = await command('export.start', { ...exportArgs, outputPath: blockedExportPath })
+      const failedJob = await finishJob(failedExport.jobId, 'failed')
+      assert.match(failedJob.error, /Failed to save the exported file/)
+      assert.equal((await fs.stat(blockedExportPath)).isDirectory(), true)
+      await waitFor(
+        async () => !(await fs.readdir(sandbox)).some((name) => name.startsWith('.recordsaas-export-')),
+        'Temporary export was not removed after cancellation or failure',
+      )
+      console.log('[verify-mcp] Export cancellation, retry and destination failure preserved existing files.')
 
       await client.close()
       const nextPort = await freePort()

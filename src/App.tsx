@@ -1,11 +1,32 @@
-import { lazy, Suspense, useState, useEffect } from 'react'
+import { Component, lazy, Suspense, useState, useEffect, type ReactNode } from 'react'
 import { IconoirProvider } from 'iconoir-react'
 import { useShallow } from 'zustand/react/shallow'
+import { Button } from './components/ui/button'
 import { RecorderPage } from './pages/RecorderPage'
 import { useEditorStore } from './store/editorStore'
 
 const EditorPage = lazy(() => import('./pages/EditorPage').then(({ EditorPage }) => ({ default: EditorPage })))
 const RendererPage = lazy(() => import('./pages/RendererPage').then(({ RendererPage }) => ({ default: RendererPage })))
+
+class EditorErrorBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false }
+
+  static getDerivedStateFromError() {
+    return { failed: true }
+  }
+
+  render() {
+    if (!this.state.failed) return this.props.children
+
+    return (
+      <main className="flex min-h-screen flex-col items-center justify-center gap-3 bg-background p-6 text-center text-foreground">
+        <h1 className="text-xl font-semibold" role="alert">The editor could not load.</h1>
+        <p className="text-sm text-muted-foreground">Reload the editor to try again. Unsaved changes may be lost.</p>
+        <Button onClick={() => window.location.reload()}>Reload Editor</Button>
+      </main>
+    )
+  }
+}
 
 function App() {
   const [route, setRoute] = useState(window.location.hash)
@@ -70,13 +91,26 @@ function App() {
     }
   }, [])
 
-  const Page = route.startsWith('#renderer') ? RendererPage : route.startsWith('#editor') ? EditorPage : RecorderPage
+  let page = <RecorderPage />
+  if (route.startsWith('#renderer')) {
+    page = <Suspense fallback={null}><RendererPage /></Suspense>
+  } else if (route.startsWith('#editor')) {
+    page = (
+      <EditorErrorBoundary>
+        <Suspense fallback={
+          <main className="grid min-h-screen place-items-center bg-background text-sm text-foreground">
+            <p role="status">Loading editor…</p>
+          </main>
+        }>
+          <EditorPage />
+        </Suspense>
+      </EditorErrorBoundary>
+    )
+  }
 
   return (
     <IconoirProvider iconProps={{ width: '1em', height: '1em', strokeWidth: 1.85 }}>
-      <Suspense fallback={null}>
-        <Page />
-      </Suspense>
+      {page}
     </IconoirProvider>
   )
 }

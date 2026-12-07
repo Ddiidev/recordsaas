@@ -111,6 +111,8 @@ Media-audio cut adaptation ("Adaptar aos cortes"): `adaptMediaAudioToCuts(region
 Export non-obvious invariants:
 - Progress window, tray cancel, `powerSaveBlocker`, and priority boost initialized before audio/worker/FFmpeg.
 - Library root: `storage.recordsaasRootPath` (default Documents/RecordSaaS). New project: no folder picker, validate name, save to `<root>/<name>/`. Existing name: replacement confirmation.
+- Project saves stage media and metadata beside the destination. Updating a project commits metadata after media; replacing a project keeps the prior directory until the staged project is in place.
+- FFmpeg writes to a unique temporary file in the destination directory. Publish it only after successful export; cancel and failure clean up the temporary file.
 - Chunked MP4 via `fs:statFile`/`fs:readFileChunk` into MP4Box/WebCodecs (files >2GiB). Respect `MP4Box.appendBuffer` next offset; call `MP4Box.seek(0, true)` after extraction. Release samples after decode.
 - RAM budget: `export.memoryLimitPercent`; `100%` < 70% physical RAM. Pause under pressure, fail with clear error.
 - Clear stale `render:ready` before registering one-shot worker; `render:start` once per export.

@@ -1,6 +1,7 @@
 // Handlers for file system-related IPC (file system).
 
 import fs from 'node:fs/promises'
+import { constants } from 'node:fs'
 import path from 'node:path'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
@@ -15,6 +16,7 @@ const RECORDSAAS_ROOT_SETTING_KEY = 'storage.recordsaasRootPath'
 const DEFAULT_GENERAL_PROJECT_FOLDER = 'General'
 const PROJECT_FILE_NAME = 'project.rsproj'
 const PROJECT_THUMBNAIL_FILE_NAME = '.thumbnail.png'
+const projectsBeingSaved = new Set<string>()
 const WINDOWS_RESERVED_FOLDER_NAMES = new Set([
   'CON',
   'PRN',
@@ -186,7 +188,7 @@ const confirmReplaceExistingProject = async (targetFolder: string): Promise<bool
     type: 'warning',
     title: 'Project already exists',
     message: `A project named "${path.basename(targetFolder)}" already exists.`,
-    detail: `Click "Substituir" to delete the existing project folder and save the new project there.\n\n${targetFolder}`,
+    detail: `Click "Substituir" to replace the existing project after the new files are ready.\n\n${targetFolder}`,
     buttons: ['OK', 'Substituir'],
     defaultId: 0,
     cancelId: 0,
@@ -471,11 +473,25 @@ export async function handleSaveProject(
   _event: IpcMainInvokeEvent,
   payload: SaveProjectPayload,
 ): Promise<{ success: boolean; canceled?: boolean; error?: string }> {
+  if (typeof payload?.targetFolder !== 'string' || !payload.targetFolder.trim()) {
+    return { success: false, error: 'A project folder is required.' }
+  }
+  const targetFolder = path.resolve(resolveFilePath(payload.targetFolder))
+  const saveKey = process.platform === 'win32' ? targetFolder.toLowerCase() : targetFolder
+  if (projectsBeingSaved.has(saveKey)) {
+    return { success: false, error: 'This project is already being saved.' }
+  }
+  projectsBeingSaved.add(saveKey)
+  let workspace: string | undefined
+  let preserveBackup = false
+  const restorePreviousFiles: (() => Promise<void>)[] = []
   try {
     const { projectData, mediaFiles, thumbnailSourcePath, thumbnailTimeSeconds, confirmReplaceExisting } = payload
-    const targetFolder = path.resolve(resolveFilePath(payload.targetFolder))
+    const targetExists = await pathExists(targetFolder)
+    const replacing = confirmReplaceExisting && targetExists
+    const updating = targetExists && !replacing
 
-    if (confirmReplaceExisting && (await pathExists(targetFolder))) {
+    if (replacing) {
       if (payload.allowPrompt === false) {
         return { success: false, error: 'A project with this name already exists. Choose a different name or open that project before updating it.' }
       }
@@ -483,57 +499,107 @@ export async function handleSaveProject(
         return { success: false, error: 'Cannot replace a project folder outside the RecordSaaS root.' }
       }
 
-      const shouldReplace = await confirmReplaceExistingProject(targetFolder)
-      if (!shouldReplace) {
+      if (!(await confirmReplaceExistingProject(targetFolder))) {
         return { success: false, canceled: true }
       }
-
-      await fs.rm(targetFolder, { recursive: true, force: true })
     }
 
-    // 1. Ensure target folder exists
-    await fs.mkdir(targetFolder, { recursive: true })
-
-    // 2. Write project.rsproj (JSON content with custom extension)
-    const projectFilePath = path.join(targetFolder, PROJECT_FILE_NAME)
-    await fs.writeFile(projectFilePath, projectData, 'utf-8')
-
-    // 3. Copy media files to the target folder
-    for (const file of mediaFiles) {
-      if (file) {
-        const sourcePath = resolveFilePath(file)
-
-        const fileName = path.basename(sourcePath)
-        const destPath = path.join(targetFolder, fileName)
-
-        // Prevent copying if source and dest are the same
-        if (sourcePath !== destPath) {
-          try {
-            await fs.copyFile(sourcePath, destPath)
-          } catch (copyErr) {
-            console.error(`Failed to copy ${sourcePath} to ${destPath}:`, copyErr)
-          }
-        }
-      }
-    }
+    const parent = path.dirname(targetFolder)
+    await fs.mkdir(parent, { recursive: true })
+    workspace = await fs.mkdtemp(path.join(parent, '.recordsaas-save-'))
+    const staging = path.join(workspace, 'project')
+    const backup = path.join(workspace, 'previous')
+    await fs.mkdir(staging)
+    const stagedMedia = await stageProjectMedia(mediaFiles, targetFolder, staging, updating)
+    await fs.writeFile(path.join(staging, PROJECT_FILE_NAME), projectData, 'utf-8')
 
     if (thumbnailSourcePath) {
       const sourcePath = resolveFilePath(thumbnailSourcePath)
-      const copiedSourcePath = path.join(targetFolder, path.basename(sourcePath))
+      const copiedSourcePath = path.join(staging, path.basename(sourcePath))
       const thumbnailInputPath = (await pathExists(copiedSourcePath)) ? copiedSourcePath : sourcePath
-      const thumbnailPath = path.join(targetFolder, PROJECT_THUMBNAIL_FILE_NAME)
+      const thumbnailPath = path.join(staging, PROJECT_THUMBNAIL_FILE_NAME)
 
       try {
         await generateProjectThumbnail(thumbnailInputPath, thumbnailPath, thumbnailTimeSeconds)
         await hideProjectThumbnailFile(thumbnailPath)
       } catch (thumbnailError) {
         console.error(`Failed to create project thumbnail from ${thumbnailInputPath}:`, thumbnailError)
+        await fs.rm(thumbnailPath, { force: true }).catch(() => {})
       }
+    }
+
+    if (updating) {
+      await fs.mkdir(backup)
+      for (const fileName of stagedMedia) {
+        const destination = path.join(targetFolder, fileName)
+        const previous = path.join(backup, fileName)
+        const destinationExists = await pathExists(destination)
+        if (destinationExists) await fs.copyFile(destination, previous)
+        await fs.rename(path.join(staging, fileName), destination)
+        restorePreviousFiles.unshift(() => destinationExists
+          ? fs.rename(previous, destination)
+          : fs.rm(destination, { force: true }))
+      }
+      // Publish the metadata last, after all referenced media are in place.
+      await fs.rename(path.join(staging, PROJECT_FILE_NAME), path.join(targetFolder, PROJECT_FILE_NAME))
+      const thumbnail = path.join(staging, PROJECT_THUMBNAIL_FILE_NAME)
+      if (await pathExists(thumbnail)) {
+        await fs.rename(thumbnail, path.join(targetFolder, PROJECT_THUMBNAIL_FILE_NAME)).catch((error) => {
+          console.warn('Could not update project thumbnail:', error)
+        })
+      }
+    } else {
+      if (replacing) {
+        await fs.rename(targetFolder, backup)
+        restorePreviousFiles.push(() => fs.rename(backup, targetFolder))
+      }
+      await fs.rename(staging, targetFolder)
     }
 
     return { success: true }
   } catch (error: unknown) {
     console.error('Error saving project:', error)
-    return { success: false, error: error instanceof Error ? error.message : 'Unknown save error' }
+    for (const restore of restorePreviousFiles) {
+      await restore().catch((restoreError) => {
+        preserveBackup = true
+        console.error('Could not restore previous project files:', restoreError)
+      })
+    }
+    const message = error instanceof Error ? error.message : 'Unknown save error'
+    return {
+      success: false,
+      error: preserveBackup ? `${message} Previous files are in ${path.join(workspace!, 'previous')}.` : message,
+    }
+  } finally {
+    if (workspace && !preserveBackup) {
+      await fs.rm(workspace, { recursive: true, force: true }).catch((error) => {
+        console.warn('Could not remove temporary project files:', error)
+      })
+    }
+    projectsBeingSaved.delete(saveKey)
   }
+}
+
+async function stageProjectMedia(mediaFiles: string[], targetFolder: string, staging: string, updating: boolean) {
+  const sources = new Map<string, string>()
+  const stagedMedia: string[] = []
+  for (const file of mediaFiles.filter(Boolean)) {
+    const source = path.resolve(resolveFilePath(file))
+    const fileName = path.basename(source)
+    const lowerName = fileName.toLowerCase()
+    const nameKey = process.platform === 'win32' ? lowerName : fileName
+    const previousSource = sources.get(nameKey)
+    if (previousSource && path.relative(previousSource, source) === '') continue
+    if (previousSource || lowerName === PROJECT_FILE_NAME || lowerName === PROJECT_THUMBNAIL_FILE_NAME) {
+      throw new Error(`Conflicting project media name: ${fileName}`)
+    }
+    sources.set(nameKey, source)
+    if (updating && path.relative(source, path.join(targetFolder, fileName)) === '') {
+      if (!(await fs.stat(source)).isFile()) throw new Error(`Invalid project media: ${source}`)
+      continue
+    }
+    await fs.copyFile(source, path.join(staging, fileName), constants.COPYFILE_EXCL)
+    stagedMedia.push(fileName)
+  }
+  return stagedMedia
 }

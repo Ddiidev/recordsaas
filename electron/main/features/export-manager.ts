@@ -913,6 +913,9 @@ export async function startExport(event: IpcMainInvokeEvent, { projectState, exp
 
   const editorWindow = BrowserWindow.fromWebContents(event.sender)
   if (!editorWindow) return
+  if (appState.exportProgressWin && !appState.exportProgressWin.isDestroyed()) {
+    throw new Error('An export is already in progress.')
+  }
   const playExportCompletionSound = Boolean(store.get('general.playExportCompletionSound', true))
   const wasEditorVisibleBeforeExport = editorWindow.isVisible()
   const wasEditorMinimizedBeforeExport = editorWindow.isMinimized()
@@ -1305,7 +1308,7 @@ export async function startExport(event: IpcMainInvokeEvent, { projectState, exp
       })
     })
 
-  const failExportStartup = (errorMessage: string) => {
+  const abortExport = (errorMessage: string, completionType: 'error' | 'cancelled' = 'error') => {
     if (exportCompleted) return
 
     exportCompleted = true
@@ -1316,40 +1319,15 @@ export async function startExport(event: IpcMainInvokeEvent, { projectState, exp
     killAuxiliaryFFmpegProcesses()
     closeRenderWorker()
 
-    sendExportComplete({ success: false, error: errorMessage, duration: getElapsedDurationSeconds() }, 'error')
+    sendExportComplete({ success: false, error: errorMessage, duration: getElapsedDurationSeconds() }, completionType)
     cleanupExportUi()
     cleanupProcessedAudio()
     cleanupListeners()
-
-    if (fs.existsSync(outputPath)) {
-      fsPromises.unlink(outputPath).catch((err) => log.error('Failed to delete failed export file:', err))
-    }
   }
 
   cancellationHandler = () => {
-    if (exportCompleted) return
-
     log.warn('[ExportManager] Received "export:cancel". Terminating export.')
-    exportCompleted = true
-
-    if (ffmpeg && !ffmpeg.killed) {
-      ffmpeg.kill('SIGKILL')
-    }
-    killAuxiliaryFFmpegProcesses()
-    closeRenderWorker()
-
-    sendExportComplete(
-      { success: false, error: 'Export cancelled.', duration: getElapsedDurationSeconds() },
-      'cancelled',
-    )
-    cleanupExportUi()
-
-    if (fs.existsSync(outputPath)) {
-      fsPromises.unlink(outputPath).catch((err) => log.error('Failed to delete cancelled export file:', err))
-    }
-
-    cleanupProcessedAudio()
-    cleanupListeners()
+    abortExport('Export cancelled.', 'cancelled')
   }
 
   ipcMain.once('export:cancel', cancellationHandler)
@@ -1390,7 +1368,7 @@ export async function startExport(event: IpcMainInvokeEvent, { projectState, exp
     }
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Unknown output directory error'
-    failExportStartup(`Failed to prepare output directory: ${message}`)
+    abortExport(`Failed to prepare output directory: ${message}`)
     return
   }
 
@@ -1398,6 +1376,7 @@ export async function startExport(event: IpcMainInvokeEvent, { projectState, exp
   if (requestedExportSettings.adaptiveRender) {
     sendProgressUpdate(1, 'Reading source media...', true, 'adaptive-source')
     adaptiveSourceInfo = await readSourceVideoInfo(projectState.videoPath)
+    if (exportCompleted) return
     if (adaptiveSourceInfo?.width && adaptiveSourceInfo.height) {
       requestedExportSettings.effectiveWidth = adaptiveSourceInfo.width
       requestedExportSettings.effectiveHeight = adaptiveSourceInfo.height
@@ -1890,7 +1869,7 @@ export async function startExport(event: IpcMainInvokeEvent, { projectState, exp
   } catch (error) {
     log.error('[ExportManager] Error while preparing export audio input:', error)
     const message = error instanceof Error ? error.message : 'Unknown audio preparation error'
-    failExportStartup(`Failed to prepare export audio: ${message}`)
+    abortExport(`Failed to prepare export audio: ${message}`)
     return
   }
 
@@ -1922,7 +1901,9 @@ export async function startExport(event: IpcMainInvokeEvent, { projectState, exp
   } else {
     ffmpegArgs.push('-vf', 'split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse')
   }
-  ffmpegArgs.push(outputPath)
+  if (exportCompleted) return
+  const temporaryOutputPath = path.join(outputDir, `.recordsaas-${exportSessionId}.${format}`)
+  ffmpegArgs.push(temporaryOutputPath)
 
   sendProgressUpdate(4, 'Starting renderer...', true, 'main')
   log.info(`${sessionLogPrefix} Spawning FFmpeg with args:`, ffmpegArgs.join(' '))
@@ -2004,17 +1985,7 @@ export async function startExport(event: IpcMainInvokeEvent, { projectState, exp
 
     log.error(`${sessionLogPrefix} Render error:`, error)
     writeExportExperimentLog('renderer-error', { exportSessionId, error })
-    exportCompleted = true
-    if (ffmpeg && !ffmpeg.killed) {
-      ffmpeg.kill('SIGKILL')
-    }
-    killAuxiliaryFFmpegProcesses()
-    closeRenderWorker()
-
-    sendExportComplete({ success: false, error, duration: getElapsedDurationSeconds() }, 'error')
-    cleanupExportUi()
-    cleanupProcessedAudio()
-    cleanupListeners()
+    abortExport(error)
   }
 
   ipcMain.on('export:frame-data', frameListener)
@@ -2027,40 +1998,51 @@ export async function startExport(event: IpcMainInvokeEvent, { projectState, exp
     ffmpegClosed = true
     log.error('[ExportManager] Failed to start FFmpeg process:', error)
     writeExportExperimentLog('ffmpeg-start-error', { exportSessionId, error: error.message })
-    failExportStartup(getFFmpegSpawnErrorMessage(error))
+    abortExport(getFFmpegSpawnErrorMessage(error))
   })
 
-  activeFFmpeg.on('close', (code) => {
+  activeFFmpeg.on('close', async (code) => {
     ffmpegClosed = true
     log.info(`${sessionLogPrefix} FFmpeg process exited with code ${code}.`)
-
     cleanupProcessedAudio()
 
-    closeRenderWorker()
-
-    if (!exportCompleted) {
-      exportCompleted = true
-      const renderDuration = getElapsedDurationSeconds()
-      writeExportExperimentLog('export-finished', {
-        exportSessionId,
-        exitCode: code,
-        durationSeconds: Number(renderDuration.toFixed(3)),
-        success: code === 0,
+    const removeTemporaryOutput = () =>
+      fsPromises.rm(temporaryOutputPath, { force: true }).catch((error) => {
+        log.warn(`${sessionLogPrefix} Failed to delete temporary export file:`, error)
       })
-      if (code === null) {
-        sendExportComplete({ success: false, error: 'Export cancelled.', duration: renderDuration }, 'cancelled')
-      } else if (code === 0) {
-        log.info(`${sessionLogPrefix} Export completed successfully in ${renderDuration.toFixed(2)} seconds.`)
-        sendProgressUpdate(100, 'Export completed', true, 'ffmpeg-close')
-        sendExportComplete({ success: true, outputPath, duration: renderDuration }, 'success')
-      } else {
-        sendExportComplete(
-          { success: false, error: `FFmpeg exited with code ${code}`, duration: renderDuration },
-          'error',
-        )
-      }
+    if (exportCompleted) {
+      await removeTemporaryOutput()
+      return
     }
 
+    exportCompleted = true
+    closeRenderWorker()
+    let error = code === 0 || code === null ? undefined : `FFmpeg exited with code ${code}`
+    if (code === 0) {
+      try {
+        await fsPromises.rename(temporaryOutputPath, outputPath)
+      } catch (publishError) {
+        error = `Failed to save the exported file: ${(publishError as Error).message}`
+      }
+    }
+    await removeTemporaryOutput()
+
+    const duration = getElapsedDurationSeconds()
+    const success = code === 0 && !error
+    writeExportExperimentLog('export-finished', {
+      exportSessionId,
+      exitCode: code,
+      durationSeconds: Number(duration.toFixed(3)),
+      success,
+    })
+    if (success) {
+      sendProgressUpdate(100, 'Export completed', true, 'ffmpeg-close')
+      sendExportComplete({ success, outputPath, duration }, 'success')
+    } else if (code === null) {
+      sendExportComplete({ success, error: 'Export cancelled.', duration }, 'cancelled')
+    } else {
+      sendExportComplete({ success, error, duration }, 'error')
+    }
     cleanupExportUi()
     cleanupListeners()
   })
@@ -2088,6 +2070,6 @@ export async function startExport(event: IpcMainInvokeEvent, { projectState, exp
     createAndLoadRenderWorker()
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Unknown renderer startup error'
-    failExportStartup(`Failed to start renderer worker: ${message}`)
+    abortExport(`Failed to start renderer worker: ${message}`)
   }
 }
