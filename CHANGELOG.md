@@ -1,3 +1,10 @@
+# [2.13.0](https://github.com/Ddiidev/recordsaas/compare/v2.12.0...v2.13.0) (2026-12-08)
+
+
+### Features
+
+* **editor:** expand and refine take transitions ([02b7a68](https://github.com/Ddiidev/recordsaas/commit/02b7a68692b976adaa0d218d209dc0ae08981865))
+
 # [2.12.0](https://github.com/Ddiidev/recordsaas/compare/v2.11.0...v2.12.0) (2026-12-08)
 
 
