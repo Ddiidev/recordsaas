@@ -1,3 +1,4 @@
+import { TAKE_TRANSITION_CURVES, TAKE_TRANSITION_TYPES } from '../take-transitions'
 import { z } from 'zod'
 import type { EditorState, TimelineRegion } from '../../types'
 import { positionTakes } from '../takes'
@@ -778,7 +779,14 @@ export const MCP_OPERATIONS: Record<string, Operation> = {
         .strictObject({
           fromTakeId: id,
           toTakeId: id,
-          type: z.enum(['dissolve', 'dip-black', 'slide-left', 'slide-right', 'zoom']),
+          type: z.enum(TAKE_TRANSITION_TYPES),
+          curve: z.enum(TAKE_TRANSITION_CURVES).optional(),
+          zoomStart: z.number().min(0.25).max(2).optional(),
+          slideMode: z.enum(['push', 'cover']).optional(),
+          wipeSoftness: z.number().min(0).max(0.35).optional(),
+          irisX: unitFraction.optional(),
+          irisY: unitFraction.optional(),
+          dipColor: z.string().regex(/^#[0-9a-f]{6}$/i).optional(),
           duration: positive,
           audioMode: z.enum(['cut', 'crossfade']),
         })

@@ -277,8 +277,8 @@ async function run() {
         fontFamily: 'georgia', fontSize: 72, fontWeight: 'bold', italic: true, alignment: 'left',
         opacity: 0.9, outlineWidth: 3, outlineColor: '#111111', backgroundColor: '#fa2ddd',
         backgroundOpacity: 1, cornerRadius: 0, showLeader: false,
-        enterAnimation: 'typewriter', enterDuration: 0.3, exitAnimation: 'fade', exitDuration: 0.3,
-        loopAnimation: 'pulse', loopDuration: 0.5,
+        enterAnimation: 'bounce', enterDuration: 0.3, exitAnimation: 'spin', exitDuration: 0.3,
+        loopAnimation: 'swing', loopDuration: 0.5,
       }
       await command('region.update', { id: textOverlay.id, updates: styled })
       const styledRegion = (await state('regions', { id: textOverlay.id })).data
@@ -439,21 +439,63 @@ async function run() {
       await new Promise(resolve => setTimeout(resolve, 250))
       const scrubbed = await command('playback.pause')
       assert.ok(scrubbed.currentTime >= 4.4, `Take playback reset the preview seek to ${scrubbed.currentTime}s`)
-      await command('playback.seek', { time: 0 })
+      await command('playback.seek', { time: 0.25 })
+      await renderer(`document.querySelector('button[aria-label="Mark range start (I)"]').click()`)
+      await waitFor(() => renderer(`document.querySelector('[aria-label="Timeline range"]')?.textContent === 'In'`),
+        'The In marker did not appear')
+      await command('playback.seek', { time: 0.75 })
+      await renderer(`document.querySelector('button[aria-label="Mark range end (O)"]').click()`)
+      await waitFor(() => renderer(`document.querySelector('[data-timeline-range]')?.getBoundingClientRect().width > 0`),
+        'The In–Out range did not appear')
+      await command('playback.seek', { time: 3 })
       const firstTake = (await state('takes')).data[0]
-      const split = await command('take.split', { id: firstTake.id, offset: 3 })
-      assert.equal((await state('takes')).page.total, 2)
+      await renderer(`document.querySelector('button[aria-label="Mark range end (O)"]')
+        .dispatchEvent(new KeyboardEvent('keydown', { key: 's', bubbles: true }))`)
+      await waitFor(async () => (await state('takes')).page.total === 2, 'S did not split the take under the playhead')
+      const split = { createdTakeId: (await state('takes')).data[1].id }
       await command('take.trim', { id: split.createdTakeId, edge: 'start', delta: 0.25 })
       await command('take.update', { id: firstTake.id, updates: { volume: 0.8, isMuted: false } })
       await command('take.transition', {
         transition: {
           fromTakeId: firstTake.id,
           toTakeId: split.createdTakeId,
-          type: 'dissolve',
+          type: 'zoom',
           duration: 0.25,
           audioMode: 'crossfade',
+          zoomStart: 0.65,
         },
       })
+      await renderer(`document.querySelector('button[aria-label^="Transition from"]').click()`)
+      await waitFor(() => renderer(`document.querySelector('#editor-inspector [aria-label="Transition properties"]')
+        ?.textContent.includes('Starting scale · 65%')`), 'Zoom settings did not open on the right')
+      await renderer(`(() => {
+        const panel = document.querySelector('[aria-label="Transition properties"]')
+        const input = panel.querySelector('input[type="number"]')
+        input.focus()
+        input.value = '0.4'
+        input.blur()
+      })()`)
+      await renderer(`document.querySelector('[aria-label="Transition properties"] [role="slider"]')
+        .dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))`)
+      const inspectedTransition = (await state('takes')).data.find(take => take.id === split.createdTakeId).transitionIn
+      assert.equal(inspectedTransition.duration, 0.4)
+      assert.equal(inspectedTransition.zoomStart, 0.66)
+      await renderer(`[...document.querySelectorAll('[aria-label="Transition properties"] button')]
+        .find(button => button.textContent === 'Preview midpoint').click()`)
+      await waitFor(() => renderer(`(() => {
+        const outgoing = document.querySelector('#mcp-preview-source')
+        const incoming = document.querySelector('[data-transition-source="transition:screen"]')
+        return incoming && !outgoing.seeking && !incoming.seeking && Math.abs(outgoing.currentTime - 2.8) < 0.08
+          && Math.abs(incoming.currentTime - 3.45) < 0.08
+      })()`), 'The preview did not decode separate source frames for the two takes')
+      const transitionFrames = []
+      for (const type of ['wipe-left', 'wipe-right']) {
+        await command('take.transition', { transition: { ...inspectedTransition, type } })
+        transitionFrames.push(await previewImage(2.8))
+      }
+      assert.notEqual(transitionFrames[0], transitionFrames[1], 'Opposite wipes rendered the same preview')
+      await command('take.transition', { transition: inspectedTransition })
+      console.log('[verify-mcp] Keyboard take split, In/Out markers, independent source frames and opposite wipes passed.')
       await command('timeline.zoom', { factor: 2 })
       const zoom = await command('region.add', {
         regionType: 'zoom',
@@ -640,9 +682,10 @@ async function run() {
         settings: { format: 'mp4', resolution: '480p', fps: 30, quality: 'low', adaptiveRender: false },
         outputPath: path.join(sandbox, 'export.mp4'),
       }
+      const exportTextStyle = { ...styled, opacity: 1, enterAnimation: 'fade', exitAnimation: 'fade' }
       const exportText = await command('region.add', {
         regionType: 'text', startTime: 3, duration: 1,
-        properties: { text: 'Export overlay', style: 'callout', ...styled, opacity: 1, enterAnimation: 'fade' },
+        properties: { text: 'Export overlay', style: 'callout', ...exportTextStyle },
       })
       const exportHold = await command('region.add', {
         regionType: 'freeze-frame', startTime: 1.5, duration: 1, properties: { frameTime: 0.5 },
@@ -657,7 +700,7 @@ async function run() {
       assert.equal(restoredText.text, 'Export overlay')
       assert.equal(restoredText.startTime, 3)
       assert.equal(restoredText.duration, 1)
-      for (const [key, value] of Object.entries({ ...styled, opacity: 1, enterAnimation: 'fade' })) assert.equal(restoredText[key], value, key)
+      for (const [key, value] of Object.entries(exportTextStyle)) assert.equal(restoredText[key], value, key)
       assert.equal((await state('regions', { id: exportHold.id })).data.frameTime, 0.5)
       assert.equal((await command('playback.play')).isPlaying, true)
       await waitFor(async () => (await previewMedia()).some(element => !element.paused), 'Preview did not start before opening Export')

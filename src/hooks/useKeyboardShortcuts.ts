@@ -11,9 +11,9 @@ export function useKeyboardShortcuts(shortcuts: ShortcutMap, deps: React.Depende
         return
       }
       if (event.defaultPrevented || target?.closest('[role="dialog"], [role="menu"]')) return
-      if (!event.ctrlKey && !event.metaKey && target?.closest('button, a[href], select, summary, [role="slider"], [role="button"], [role="switch"], [role="combobox"], [role="tab"]')) return
-
       const key = event.key.toLowerCase()
+      const timelineKey = ['s', 'i', 'o'].includes(key) && target?.closest('[aria-label="Timeline tools"], [data-take-control]')
+      if (!timelineKey && !event.ctrlKey && !event.metaKey && target?.closest('button, a[href], select, summary, [role="slider"], [role="button"], [role="switch"], [role="combobox"], [role="tab"]')) return
       const platformModifier = event.metaKey || event.ctrlKey // metaKey for Cmd on Mac, ctrlKey for Ctrl
 
       let shortcutKey: string | null = null

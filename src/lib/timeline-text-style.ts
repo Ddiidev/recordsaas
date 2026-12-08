@@ -8,9 +8,9 @@ export const TEXT_FONTS = {
 } as const
 
 export const TEXT_WEIGHTS = { regular: 400, semibold: 600, bold: 700 } as const
-export const TEXT_ENTRANCES = ['none', 'fade', 'slide', 'pop', 'typewriter'] as const
-export const TEXT_EXITS = ['none', 'fade', 'slide', 'pop'] as const
-export const TEXT_LOOPS = ['none', 'pulse', 'float'] as const
+export const TEXT_ENTRANCES = ['none', 'fade', 'slide', 'pop', 'typewriter', 'bounce', 'spin'] as const
+export const TEXT_EXITS = ['none', 'fade', 'slide', 'pop', 'spin', 'shrink'] as const
+export const TEXT_LOOPS = ['none', 'pulse', 'float', 'shake', 'swing'] as const
 export const TEXT_EFFECT_MIN = 0.1
 export const TEXT_EFFECT_MAX = 5
 export const TEXT_SIZE_MIN = 8

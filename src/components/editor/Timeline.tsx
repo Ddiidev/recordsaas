@@ -141,6 +141,26 @@ const TimelinePlayhead = memo(
 )
 TimelinePlayhead.displayName = 'TimelinePlayhead'
 
+function TimelineRangeMarks({ timeToPx, duration }: { timeToPx: (time: number) => number; duration: number }) {
+  const start = useEditorStore((state) => state.rangeStart)
+  const end = useEditorStore((state) => state.rangeEnd)
+  const marks = [{ label: 'In', time: start }, { label: 'Out', time: end }] as const
+  return (
+    <div className="pointer-events-none absolute inset-0 z-[330]" aria-label="Timeline range">
+      {start !== null && end !== null && end > start && end <= duration && (
+        <div className="absolute inset-y-0 bg-primary/15" data-timeline-range
+          style={{ left: timeToPx(start), width: timeToPx(end) - timeToPx(start) }} />
+      )}
+      {marks.map(({ label, time }) => time !== null && time <= duration && (
+        <div key={label} className="absolute inset-y-0 border-l border-primary" style={{ left: timeToPx(time) }}>
+          <span className={cn('absolute top-0 rounded bg-primary px-1 text-[10px] font-semibold text-primary-foreground',
+            label === 'Out' && '-translate-x-full')}>{label}</span>
+        </div>
+      ))}
+    </div>
+  )
+}
+
 export function Timeline({
   videoRef,
   onScrubStateChange,
@@ -1454,6 +1474,7 @@ export function Timeline({
               })}
             </div>
 
+            <TimelineRangeMarks timeToPx={timeToTrackPx} duration={duration} />
             <TimelinePlayhead
               duration={duration}
               timeToTrackPx={timeToTrackPx}

@@ -1,23 +1,16 @@
-import { useMemo, useState } from 'react'
+import { TAKE_TRANSITIONS } from '../../../lib/take-transitions'
+import { useMemo } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 
 import { useEditorStore } from '../../../store/editorStore'
 import { cn, formatTime } from '../../../lib/utils'
 import { Movie, Scissors } from '@icons'
-import { TAKE_MIN_DURATION, TAKE_TRANSITION_DEFAULT_DURATION, positionTakes } from '../../../lib/takes'
-import type { TakeClip, TakeTransition, TakeTransitionType } from '../../../types'
-import { ContextMenu, ContextMenuDivider, ContextMenuItem, ContextMenuLabel } from '../../ui/context-menu'
+import { TAKE_MIN_DURATION, positionTakes } from '../../../lib/takes'
+import type { TakeClip } from '../../../types'
 import { Button } from '../../ui/button'
 
 const TAKE_TRACK_HEIGHT = 64
 
-const TRANSITION_OPTIONS: Array<{ type: TakeTransitionType; label: string }> = [
-  { type: 'dissolve', label: 'Dissolve' },
-  { type: 'dip-black', label: 'Fade to Black' },
-  { type: 'slide-left', label: 'Slide Left' },
-  { type: 'slide-right', label: 'Slide Right' },
-  { type: 'zoom', label: 'Zoom' },
-]
 
 const getSourceLabel = (take: TakeClip): string => {
   if (take.source.kind === 'recording-screen') return 'Screen'
@@ -46,7 +39,8 @@ export function TakeTrack({
     selectTake,
     splitTake,
     trimTake,
-    setTakeTransition,
+    selectedTransition,
+    selectTransition,
   } = useEditorStore(
     useShallow((state) => ({
       takeModeEnabled: state.takeModeEnabled,
@@ -60,14 +54,10 @@ export function TakeTrack({
       selectTake: state.selectTake,
       splitTake: state.splitTake,
       trimTake: state.trimTake,
-      setTakeTransition: state.setTakeTransition,
+      selectedTransition: state.selectedTransition,
+      selectTransition: state.selectTransition,
     })),
   )
-  const [transitionMenu, setTransitionMenu] = useState<{
-    from: TakeClip
-    to: TakeClip
-    position: { x: number; y: number }
-  } | null>(null)
   const positioned = useMemo(() => positionTakes(takes, takeTransitions), [takes, takeTransitions])
 
   if (assetTimelineEditing || duration <= 0) return null
@@ -108,26 +98,6 @@ export function TakeTrack({
     }
     window.addEventListener('mousemove', handleMove)
     window.addEventListener('mouseup', handleUp)
-  }
-
-  const activeBoundaryTransition = transitionMenu
-    ? takeTransitions.find(
-        (transition) =>
-          transition.fromTakeId === transitionMenu.from.id && transition.toTakeId === transitionMenu.to.id,
-      )
-    : undefined
-
-  const upsertTransition = (updates: Partial<TakeTransition>) => {
-    if (!transitionMenu) return
-    const current: TakeTransition = activeBoundaryTransition || {
-      fromTakeId: transitionMenu.from.id,
-      toTakeId: transitionMenu.to.id,
-      type: 'dissolve',
-      duration: TAKE_TRANSITION_DEFAULT_DURATION,
-      audioMode:
-        transitionMenu.from.audioMode === 'source' || transitionMenu.to.audioMode === 'source' ? 'crossfade' : 'cut',
-    }
-    setTakeTransition({ ...current, ...updates })
   }
 
   return (
@@ -217,21 +187,18 @@ export function TakeTrack({
                   aria-label={`Transition from ${previous.name || `Take ${index}`} to ${take.name || `Take ${index + 1}`}`}
                   onClick={(event) => {
                     event.stopPropagation()
-                    setTransitionMenu({
-                      from: previous,
-                      to: take,
-                      position: { x: event.clientX, y: event.clientY + 8 },
-                    })
+                    selectTransition({ fromTakeId: previous.id, toTakeId: take.id })
                   }}
                   className={cn(
-                    'absolute top-5 z-30 h-6 -translate-x-1/2 rounded-full border px-2 text-[9px] font-semibold shadow-sm',
+                    'absolute top-5 z-30 h-6 -translate-x-1/2 rounded-full border px-2 text-[9px] font-semibold shadow-sm aria-pressed:ring-2 aria-pressed:ring-ring',
                     transition
                       ? 'border-primary/70 bg-primary text-primary-foreground'
                       : 'border-border bg-card text-muted-foreground hover:border-primary/60 hover:text-foreground',
                   )}
+                  aria-pressed={selectedTransition?.fromTakeId === previous.id && selectedTransition?.toTakeId === take.id}
                   style={{ left }}
                 >
-                  {transition ? `${transition.type} ${transitionInDuration.toFixed(1)}s` : 'Cut'}
+                  {transition ? `${TAKE_TRANSITIONS[transition.type]} ${transitionInDuration.toFixed(1)}s` : 'Cut'}
                 </button>
               )}
             </div>
@@ -239,59 +206,6 @@ export function TakeTrack({
         })}
       </div>
 
-      <ContextMenu
-        isOpen={Boolean(transitionMenu)}
-        onClose={() => setTransitionMenu(null)}
-        position={transitionMenu?.position || { x: 0, y: 0 }}
-        className="w-64"
-      >
-        <ContextMenuLabel>Transition</ContextMenuLabel>
-        {TRANSITION_OPTIONS.map((option) => (
-          <ContextMenuItem
-            key={option.type}
-            className={activeBoundaryTransition?.type === option.type ? 'bg-accent' : undefined}
-            onClick={() => upsertTransition({ type: option.type })}
-          >
-            {option.label}
-          </ContextMenuItem>
-        ))}
-        <ContextMenuDivider />
-        <div className="space-y-2 px-3 py-2 text-xs text-popover-foreground">
-          <label className="flex items-center justify-between gap-3">
-            <span>Duration</span>
-            <input
-              type="number"
-              min={0.1}
-              max={2}
-              step={0.1}
-              value={activeBoundaryTransition?.duration || TAKE_TRANSITION_DEFAULT_DURATION}
-              onChange={(event) => upsertTransition({ duration: Number(event.target.value) })}
-              className="h-7 w-20 rounded border border-input bg-background px-2 text-right text-foreground outline-none focus:border-ring"
-            />
-          </label>
-          <label className="flex items-center justify-between gap-3">
-            <span>Audio</span>
-            <select
-              value={activeBoundaryTransition?.audioMode || 'cut'}
-              onChange={(event) => upsertTransition({ audioMode: event.target.value as 'cut' | 'crossfade' })}
-              className="h-7 rounded border border-input bg-background px-2 text-foreground outline-none"
-            >
-              <option value="cut">Cut</option>
-              <option value="crossfade">Crossfade</option>
-            </select>
-          </label>
-        </div>
-        <ContextMenuDivider />
-        <ContextMenuItem
-          disabled={!activeBoundaryTransition}
-          onClick={() => {
-            if (!transitionMenu) return
-            setTakeTransition(null, { fromTakeId: transitionMenu.from.id, toTakeId: transitionMenu.to.id })
-          }}
-        >
-          Remove transition
-        </ContextMenuItem>
-      </ContextMenu>
     </>
   )
 }

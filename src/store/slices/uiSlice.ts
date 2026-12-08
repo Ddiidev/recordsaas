@@ -26,6 +26,9 @@ const resolveMode = (mode: AppearanceMode): 'light' | 'dark' => {
 }
 
 export const initialUIState: UIState = {
+  rangeStart: null,
+  rangeEnd: null,
+  selectedTransition: null,
   cameraCompareMode: 'processed',
   mode: 'light',
   isPreviewFullScreen: false,
@@ -48,6 +51,15 @@ const updateWindowsTitleBar = (mode: AppearanceMode, platform: NodeJS.Platform |
 
 export const createUISlice: Slice<UIState, UIActions> = (set, get) => ({
   ...initialUIState,
+  setRangeMarks: (marks) => set((state) => { Object.assign(state, marks) }),
+  selectTransition: (boundary) => set((state) => {
+    state.selectedTransition = boundary
+    if (boundary) {
+      state.selectedRegionId = null
+      state.selectedTakeId = null
+      state.activeSidePanelTab = 'general'
+    }
+  }),
   setCameraCompareMode: (mode) => set((state) => { state.cameraCompareMode = mode }),
   setMode: (mode: AppearanceMode) => {
     set((state) => {

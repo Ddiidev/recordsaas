@@ -1,3 +1,4 @@
+import { TakeTransitionSettings } from './sidepanel/TakeTransitionSettings'
 import { useEditorStore } from '../../store/editorStore'
 import { RegionSettingsPanel } from './RegionSettingsPanel'
 import {
@@ -99,6 +100,12 @@ function FrameSettingsPanel() {
 }
 
 export function SidePanel() {
+  const transitionBoundary = useEditorStore((state) => {
+    const boundary = state.selectedTransition
+    if (!boundary || !state.takeModeEnabled || state.assetTimelineEditing) return null
+    const index = state.takes.findIndex((take) => take.id === boundary.fromTakeId)
+    return index >= 0 && state.takes[index + 1]?.id === boundary.toTakeId ? boundary : null
+  })
   // Get necessary states from the store
   const {
     selectedRegionId,
@@ -193,6 +200,9 @@ export function SidePanel() {
   // Handle Escape key to clear selection
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !event.defaultPrevented && transitionBoundary) {
+        useEditorStore.getState().selectTransition(null)
+      }
       if (event.key === 'Escape' && selectedRegionId) {
         setSelectedRegionId(null)
       }
@@ -200,7 +210,7 @@ export function SidePanel() {
     }
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [selectTake, selectedRegionId, selectedTakeId, setSelectedRegionId])
+  }, [selectTake, selectedRegionId, selectedTakeId, setSelectedRegionId, transitionBoundary])
 
   return (
     <div className="h-full flex">
@@ -293,6 +303,8 @@ export function SidePanel() {
             <RegionSettingsPanel region={selectedRegion} />
           ) : selectedTakeId ? (
             <TakeSettingsPanel takeId={selectedTakeId} />
+          ) : transitionBoundary ? (
+            <TakeTransitionSettings boundary={transitionBoundary} />
           ) : (
             <FrameSettingsPanel />
           )}

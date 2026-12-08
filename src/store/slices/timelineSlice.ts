@@ -1305,6 +1305,7 @@ export const createTimelineSlice: Slice<TimelineState, TimelineActions> = (set, 
   },
   setSelectedRegionId: (id) =>
     set((state) => {
+      state.selectedTransition = null
       state.selectedRegionId = id
     }),
   setPreviewCutRegion: (region) =>

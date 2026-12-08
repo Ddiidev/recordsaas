@@ -7,7 +7,7 @@ import {
 } from '@icons'
 import { beginEditorHistoryBatch, finishEditorHistoryBatch, fitEditorTimeline, useEditorStore } from '../../store/editorStore'
 import { findEditPoint } from '../../lib/timeline-edits'
-import { positionTakes } from '../../lib/takes'
+import { findTakeToSplit } from '../../lib/takes'
 import { cn, formatTime } from '../../lib/utils'
 import { useKeyboardShortcuts } from '../../hooks/useKeyboardShortcuts'
 import { ToolbarButton } from './ToolbarButton'
@@ -22,8 +22,7 @@ export function PreviewControls({ onSplit, shortcutsEnabled }: { onSplit: () => 
   const { undo, redo, canUndo, canRedo } = useStore(useEditorStore.temporal, useShallow(({ undo, redo, pastStates, futureStates }) => ({
     undo, redo, canUndo: pastStates.length > 0, canRedo: futureStates.length > 0,
   })))
-  const [rangeStart, setRangeStart] = useState<number | null>(null)
-  const [rangeEnd, setRangeEnd] = useState<number | null>(null)
+  const { rangeStart, rangeEnd, setRangeMarks } = state
   const [rangeError, setRangeError] = useState('')
   const menuButton = useRef<HTMLButtonElement>(null)
   const [menuPosition, setMenuPosition] = useState<{ x: number; y: number } | null>(null)
@@ -33,29 +32,27 @@ export function PreviewControls({ onSplit, shortcutsEnabled }: { onSplit: () => 
   }, [])
 
   useEffect(() => {
-    setRangeStart(null)
-    setRangeEnd(null)
+    setRangeMarks({ rangeStart: null, rangeEnd: null })
     setRangeError('')
-  }, [state.videoPath, state.assetTimelineEditing?.monitorId])
+  }, [state.videoPath, state.assetTimelineEditing?.monitorId, setRangeMarks])
 
-  const selectedTake = selectedTakeId
-    ? positionTakes(state.takes, state.takeTransitions).find(({ take }) => take.id === selectedTakeId)
-    : undefined
+  const canSplitTake = state.takeModeEnabled && !state.assetTimelineEditing && (selectedTakeId || !selectedRegionId)
+    && Boolean(findTakeToSplit(state.takes, state.takeTransitions, currentTime, selectedTakeId))
   const splitRegion = selectedRegionId
     ? state.floatingMonitorRegions[selectedRegionId] ?? state.mediaAudioRegions[selectedRegionId] ??
       state.changeSoundRegions[selectedRegionId] ?? state.textRegions[selectedRegionId] ?? state.freezeFrameRegions[selectedRegionId]
     : undefined
-  const splitStart = selectedTake?.start ?? splitRegion?.startTime
-  const splitEnd = selectedTake?.end ?? (splitRegion ? splitRegion.startTime + splitRegion.duration : undefined)
-  const canSplit = splitStart !== undefined && splitEnd !== undefined && currentTime - splitStart > 0.1 && splitEnd - currentTime > 0.1
+  const splitStart = splitRegion?.startTime
+  const splitEnd = (splitRegion ? splitRegion.startTime + splitRegion.duration : undefined)
+  const canSplit = canSplitTake || (splitStart !== undefined && splitEnd !== undefined && currentTime - splitStart > 0.1 && splitEnd - currentTime > 0.1)
   const canCutRange = rangeStart !== null && rangeEnd !== null && rangeEnd > rangeStart && rangeEnd <= duration
 
   const markIn = () => {
-    setRangeStart(useEditorStore.getState().currentTime)
+    setRangeMarks({ rangeStart: useEditorStore.getState().currentTime })
     setRangeError('')
   }
   const markOut = () => {
-    setRangeEnd(useEditorStore.getState().currentTime)
+    setRangeMarks({ rangeEnd: useEditorStore.getState().currentTime })
     setRangeError('')
   }
 
@@ -68,8 +65,7 @@ export function PreviewControls({ onSplit, shortcutsEnabled }: { onSplit: () => 
         setRangeError('Choose at least 0.1 seconds that are not already cut.')
         return
       }
-      setRangeStart(null)
-      setRangeEnd(null)
+      setRangeMarks({ rangeStart: null, rangeEnd: null })
       setRangeError('')
     } catch (error) {
       setRangeError(error instanceof Error ? error.message : String(error))

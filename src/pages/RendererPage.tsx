@@ -1,3 +1,4 @@
+import { drawTakeTransition } from '../lib/take-transitions'
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { useEffect, useRef } from 'react'
 import { useEditorStore } from '../store/editorStore'
@@ -1498,32 +1499,7 @@ export function RendererPage() {
                 ctx.drawImage(primaryCanvas, 0, 0)
               } else {
                 const secondaryCanvas = await renderTakeSource(takeMapping.secondary, 'secondary')
-                const progress = takeMapping.transitionProgress
-                ctx.save()
-                if (takeMapping.transition.type === 'dip-black') {
-                  ctx.drawImage(progress < 0.5 ? primaryCanvas : secondaryCanvas, 0, 0)
-                  ctx.fillStyle = `rgba(0,0,0,${1 - Math.abs(progress * 2 - 1)})`
-                  ctx.fillRect(0, 0, outputWidth, outputHeight)
-                } else if (
-                  takeMapping.transition.type === 'slide-left' ||
-                  takeMapping.transition.type === 'slide-right'
-                ) {
-                  const direction = takeMapping.transition.type === 'slide-left' ? -1 : 1
-                  ctx.drawImage(primaryCanvas, direction * progress * outputWidth, 0)
-                  ctx.drawImage(secondaryCanvas, direction * (progress - 1) * outputWidth, 0)
-                } else if (takeMapping.transition.type === 'zoom') {
-                  ctx.drawImage(primaryCanvas, 0, 0)
-                  const scale = 0.85 + progress * 0.15
-                  const width = outputWidth * scale
-                  const height = outputHeight * scale
-                  ctx.globalAlpha = progress
-                  ctx.drawImage(secondaryCanvas, (outputWidth - width) / 2, (outputHeight - height) / 2, width, height)
-                } else {
-                  ctx.drawImage(primaryCanvas, 0, 0)
-                  ctx.globalAlpha = progress
-                  ctx.drawImage(secondaryCanvas, 0, 0)
-                }
-                ctx.restore()
+                drawTakeTransition(ctx, primaryCanvas, secondaryCanvas, takeMapping.transition, takeMapping.transitionProgress)
               }
               releaseInactiveTakeProviders(activeTakeProviderKeys)
             } else {

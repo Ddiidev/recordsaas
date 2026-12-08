@@ -60,7 +60,8 @@ function drawTextRegion(ctx: CanvasRenderingContext2D, region: TextRegion, time:
   const outputScale = Math.min(width, height) / 1080
   ctx.save()
   ctx.globalAlpha *= appearance.opacity * motion.opacity
-  ctx.translate(centerX, centerY + motion.offsetY)
+  ctx.translate(centerX + motion.offsetX, centerY + motion.offsetY)
+  ctx.rotate(motion.rotation)
   ctx.scale(motion.scale, motion.scale)
   ctx.translate(-centerX, -centerY)
   ctx.font = font

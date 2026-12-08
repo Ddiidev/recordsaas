@@ -1,3 +1,4 @@
+import { drawTakeTransition } from '../../lib/take-transitions'
 import React, { useEffect, useLayoutEffect, useRef, memo, useState, useCallback, useMemo } from 'react'
 import { useEditorStore } from '../../store/editorStore'
 import {
@@ -449,6 +450,7 @@ export const Preview = memo(
     const [personSegmentationFailed, setPersonSegmentationFailed] = useState(false)
     useEffect(() => () => previewFreezeFrame.clear(), [previewFreezeFrame])
     const previewStageRef = useRef<HTMLDivElement>(null)
+    const transitionVideoRefs = useRef(new Map<string, HTMLVideoElement>())
     const webcamVideoRef = useRef<HTMLVideoElement>(null)
     const recordingAudioRef = useRef<HTMLAudioElement>(null)
     const [processedRecordingAudioUrl, setProcessedRecordingAudioUrl] = useState<string | null>(null)
@@ -705,25 +707,26 @@ export const Preview = memo(
         const sourceElements = new Map<string, HTMLVideoElement>()
         if (mainVideo) sourceElements.set('screen', mainVideo)
         if (webcamVideo) sourceElements.set('webcam', webcamVideo)
+        transitionVideoRefs.current.forEach((element, key) => sourceElements.set(key, element))
         takeVideoRefs.current.forEach((element, takeId) => sourceElements.set(`take:${takeId}`, element))
-        const sourceKey = (take: typeof mapping.primary.take): string => {
-          if (take.source.kind === 'recording-screen') return 'screen'
-          if (take.source.kind === 'recording-webcam') return 'webcam'
+        const sourceKey = (take: typeof mapping.primary.take, secondary: boolean): string => {
+          const prefix = secondary ? 'transition:' : ''
+          if (take.source.kind === 'recording-screen') return prefix + 'screen'
+          if (take.source.kind === 'recording-webcam') return prefix + 'webcam'
           return `take:${take.id}`
         }
         const active = [mapping.primary, ...(mapping.secondary ? [mapping.secondary] : [])]
-        const activeKeys = new Set(active.map(({ take }) => sourceKey(take)))
-        const webcamSource =
-          active.find(({ take }) => take.source.kind === 'recording-webcam') ??
-          (isWebcamVisible ? active.find(({ take }) => take.source.kind === 'recording-screen') : undefined)
-        if (webcamSource) activeKeys.add('webcam')
+        const activeKeys = new Set(active.map(({ take }, index) => sourceKey(take, index === 1)))
+        if (isWebcamVisible) active.forEach(({ take }, index) => {
+          if (take.source.kind === 'recording-screen') activeKeys.add(index ? 'transition:webcam' : 'webcam')
+        })
 
         sourceElements.forEach((element, key) => {
           if (!activeKeys.has(key)) requestMediaPlayback(element, false)
           element.muted = true
         })
-        active.forEach((source) => {
-          const element = sourceElements.get(sourceKey(source.take))
+        active.forEach((source, index) => {
+          const element = sourceElements.get(sourceKey(source.take, index === 1))
           if (!element) return
           const sourceTime =
             source.take.source.kind === 'recording-screen'
@@ -749,15 +752,15 @@ export const Preview = memo(
           }
           requestMediaPlayback(element, resumePlayback)
         })
-        if (webcamVideo && webcamSource?.take.source.kind === 'recording-screen') {
-          queueMediaSeek(
-            webcamVideo,
-            toWebcamSourceTime(webcamSource.sourceTime),
-            resumePlayback ? WEBCAM_PLAYBACK_RESYNC_DRIFT_SECS : WEBCAM_SCRUB_RESYNC_DRIFT_SECS,
-          )
-          webcamVideo.playbackRate = 1
-          requestMediaPlayback(webcamVideo, resumePlayback)
-        }
+        if (isWebcamVisible) active.forEach((source, index) => {
+          if (source.take.source.kind !== 'recording-screen') return
+          const camera = sourceElements.get(index ? 'transition:webcam' : 'webcam')
+          if (!camera) return
+          queueMediaSeek(camera, toWebcamSourceTime(source.sourceTime),
+            resumePlayback ? WEBCAM_PLAYBACK_RESYNC_DRIFT_SECS : WEBCAM_SCRUB_RESYNC_DRIFT_SECS)
+          camera.playbackRate = 1
+          requestMediaPlayback(camera, resumePlayback)
+        })
 
         const sessionSource =
           mapping.transition?.audioMode === 'crossfade' && mapping.secondary
@@ -1095,13 +1098,17 @@ export const Preview = memo(
           positionTakes(state.takes, state.takeTransitions).map((item) => [item.take.id, item]),
         )
 
-        const resolveSource = (take: typeof mapping.primary.take): HTMLVideoElement | null => {
+        const resolveSource = (take: typeof mapping.primary.take, secondary: boolean): HTMLVideoElement | null => {
+          if (secondary && take.source.kind !== 'imported-video') {
+            const key = take.source.kind === 'recording-screen' ? 'transition:screen' : 'transition:webcam'
+            return transitionVideoRefs.current.get(key) ?? null
+          }
           if (take.source.kind === 'recording-screen') return video
           if (take.source.kind === 'recording-webcam') return webcamVideo
           return takeVideoRefs.current.get(take.id) || null
         }
-        const drawTake = (target: HTMLCanvasElement, sourceTime: typeof mapping.primary): boolean => {
-          const source = heldScreen || resolveSource(sourceTime.take)
+        const drawTake = (target: HTMLCanvasElement, sourceTime: typeof mapping.primary, secondary = false): boolean => {
+          const source = heldScreen || resolveSource(sourceTime.take, secondary)
           const targetContext = target.getContext('2d')
           if (!source || !targetContext || source.readyState < 2) return false
           target.width = canvas.width
@@ -1134,7 +1141,7 @@ export const Preview = memo(
             targetContext,
             sceneState,
             source,
-            isScreen ? webcamVideo : null,
+            isScreen ? (secondary ? transitionVideoRefs.current.get('transition:webcam') ?? null : webcamVideo) : null,
             state.currentTime,
             target.width,
             target.height,
@@ -1161,45 +1168,10 @@ export const Preview = memo(
         }
 
         ctx.clearRect(0, 0, canvas.width, canvas.height)
-        if (!mapping.secondary || !mapping.transition || !drawTake(canvasB, mapping.secondary)) {
+        if (!mapping.secondary || !mapping.transition || !drawTake(canvasB, mapping.secondary, true)) {
           ctx.drawImage(canvasA, 0, 0)
         } else {
-          const progress = Math.max(0, Math.min(1, mapping.transitionProgress))
-          if (mapping.transition.type === 'dip-black') {
-            if (progress < 0.5) {
-              ctx.drawImage(canvasA, 0, 0)
-              ctx.fillStyle = `rgba(0,0,0,${progress * 2})`
-              ctx.fillRect(0, 0, canvas.width, canvas.height)
-            } else {
-              ctx.drawImage(canvasB, 0, 0)
-              ctx.fillStyle = `rgba(0,0,0,${(1 - progress) * 2})`
-              ctx.fillRect(0, 0, canvas.width, canvas.height)
-            }
-          } else if (mapping.transition.type === 'slide-left' || mapping.transition.type === 'slide-right') {
-            const direction = mapping.transition.type === 'slide-left' ? -1 : 1
-            ctx.drawImage(canvasA, direction * progress * canvas.width, 0)
-            ctx.drawImage(canvasB, direction * (progress - 1) * canvas.width, 0)
-          } else if (mapping.transition.type === 'zoom') {
-            const outgoingScale = 1 + progress * 0.08
-            const incomingScale = 0.92 + progress * 0.08
-            ctx.save()
-            ctx.globalAlpha = 1 - progress
-            ctx.translate(canvas.width / 2, canvas.height / 2)
-            ctx.scale(outgoingScale, outgoingScale)
-            ctx.drawImage(canvasA, -canvas.width / 2, -canvas.height / 2)
-            ctx.restore()
-            ctx.save()
-            ctx.globalAlpha = progress
-            ctx.translate(canvas.width / 2, canvas.height / 2)
-            ctx.scale(incomingScale, incomingScale)
-            ctx.drawImage(canvasB, -canvas.width / 2, -canvas.height / 2)
-            ctx.restore()
-          } else {
-            ctx.drawImage(canvasA, 0, 0)
-            ctx.globalAlpha = progress
-            ctx.drawImage(canvasB, 0, 0)
-            ctx.globalAlpha = 1
-          }
+          drawTakeTransition(ctx, canvasA, canvasB, mapping.transition, mapping.transitionProgress)
         }
         drawTimelineText(ctx, state.textRegions, state.timelineLanes, sceneTime, canvas.width, canvas.height)
         if (state.isPlaying) scheduleNextRender()
@@ -2037,6 +2009,17 @@ export const Preview = memo(
             style={{ display: 'none' }}
           />
         )}
+        {takeModeEnabled && takeTransitions.length > 0 && [
+          ['transition:screen', videoUrl], ['transition:webcam', webcamVideoUrl],
+        ].map(([key, url]) => url && key && (
+          <video key={key} data-transition-source={key} src={url} crossOrigin="anonymous" muted playsInline preload="auto"
+            ref={(element) => {
+              if (element) transitionVideoRefs.current.set(key, element)
+              else transitionVideoRefs.current.delete(key)
+            }}
+            onLoadedMetadata={() => syncTakeCompositionMedia(useEditorStore.getState().currentTime, useEditorStore.getState().isPlaying)}
+            onSeeked={renderCanvas} style={{ display: 'none' }} />
+        ))}
         {importedTakeAssets.map(({ takeId, monitor }) => (
           <video
             key={`take-source-${takeId}`}

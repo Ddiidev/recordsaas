@@ -23,7 +23,7 @@ import { useShallow } from 'zustand/react/shallow'
 import { shallow } from 'zustand/shallow'
 import { getMediaPathBasename, normalizeMediaPath } from '../lib/media-url'
 import type { FloatingMonitor, FrameStyles } from '../types'
-import { positionTakes } from '../lib/takes'
+import { findTakeToSplit } from '../lib/takes'
 import { dispatchMcpEditorRequest } from '../lib/mcp/dispatcher'
 import type { McpEditorRequest } from '../types/mcp'
 
@@ -170,6 +170,8 @@ export function EditorPage() {
   const [isProjectNameValid, setProjectNameValid] = useState(true)
   const [isTimelineScrubbing, setIsTimelineScrubbing] = useState(false)
   const [sidebarVisible, setSidebarVisible] = useState(true)
+  const selectedTransition = useEditorStore((state) => state.selectedTransition)
+  useEffect(() => { if (selectedTransition) setSidebarVisible(true) }, [selectedTransition])
   const {
     hasProject, originalProjectPath, hasUnsavedChanges, leaveAction, leaveDialog,
     requestHome, dismissLeave, discardAndLeave, saveAndLeave,
@@ -439,11 +441,9 @@ export function EditorPage() {
 
   const handleSplitAtPlayhead = useCallback(() => {
     const state = useEditorStore.getState()
-    if (state.selectedTakeId) {
-      const positioned = positionTakes(state.takes, state.takeTransitions).find(
-        (item) => item.take.id === state.selectedTakeId,
-      )
-      if (positioned) state.splitTake(state.selectedTakeId, state.currentTime - positioned.start)
+    if (state.takeModeEnabled && !state.assetTimelineEditing && (state.selectedTakeId || !state.selectedRegionId)) {
+      const target = findTakeToSplit(state.takes, state.takeTransitions, state.currentTime, state.selectedTakeId)
+      if (target) state.splitTake(target.take.id, state.currentTime - target.start)
       return
     }
     const selectedId = state.selectedRegionId

@@ -1,3 +1,6 @@
+import type { TakeTransitionStyle, TakeTransitionType } from '../lib/take-transitions'
+export type { TakeTransitionType } from '../lib/take-transitions'
+
 // --- Types ---
 export type {
   ScreenEncoderPreference,
@@ -303,9 +306,9 @@ export interface TextRegionAppearance {
   backgroundOpacity?: number
   cornerRadius?: number
   showLeader?: boolean
-  enterAnimation?: 'none' | 'fade' | 'slide' | 'pop' | 'typewriter'
-  exitAnimation?: 'none' | 'fade' | 'slide' | 'pop'
-  loopAnimation?: 'none' | 'pulse' | 'float'
+  enterAnimation?: 'none' | 'fade' | 'slide' | 'pop' | 'typewriter' | 'bounce' | 'spin'
+  exitAnimation?: 'none' | 'fade' | 'slide' | 'pop' | 'spin' | 'shrink'
+  loopAnimation?: 'none' | 'pulse' | 'float' | 'shake' | 'swing'
   enterDuration?: number
   exitDuration?: number
   loopDuration?: number
@@ -472,9 +475,8 @@ export interface TakeClip {
   isMuted: boolean
 }
 
-export type TakeTransitionType = 'dissolve' | 'dip-black' | 'slide-left' | 'slide-right' | 'zoom'
 
-export interface TakeTransition {
+export interface TakeTransition extends TakeTransitionStyle {
   fromTakeId: string
   toTakeId: string
   type: TakeTransitionType
@@ -813,6 +815,9 @@ export interface WebcamActions {
 }
 
 export interface UIState {
+  rangeStart: number | null
+  rangeEnd: number | null
+  selectedTransition: Pick<TakeTransition, 'fromTakeId' | 'toTakeId'> | null
   cameraCompareMode: 'original' | 'processed'
   mode: AppearanceMode
   isPreviewFullScreen: boolean
@@ -821,6 +826,8 @@ export interface UIState {
   activeSidePanelTab: SidePanelTab
 }
 export interface UIActions {
+  setRangeMarks: (marks: Partial<Pick<UIState, 'rangeStart' | 'rangeEnd'>>) => void
+  selectTransition: (boundary: UIState['selectedTransition']) => void
   setCameraCompareMode: (mode: UIState['cameraCompareMode']) => void
   setMode: (mode: AppearanceMode) => void
   initializeSettings: () => Promise<void>

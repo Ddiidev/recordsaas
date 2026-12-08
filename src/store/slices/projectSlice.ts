@@ -2085,6 +2085,7 @@ export const createProjectSlice: Slice<ProjectState, ProjectActions> = (set, get
   },
   selectTake: (id) => {
     set((state) => {
+      state.selectedTransition = null
       state.selectedTakeId = id && state.takes.some((take) => take.id === id) ? id : null
       if (state.selectedTakeId) state.selectedRegionId = null
     })
