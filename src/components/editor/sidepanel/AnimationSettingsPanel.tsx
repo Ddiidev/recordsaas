@@ -3,17 +3,31 @@ import { useEditorStore } from '../../../store/editorStore'
 import { Route, Wand, Check } from '@icons'
 import { ZOOM, DEFAULTS } from '../../../lib/constants'
 import { EASING_MAP } from '../../../lib/easing'
+import {
+  parseTypingZoomFollowStyle,
+  parseTypingZoomMergeGap,
+  TYPING_ZOOM_FOLLOW_STYLES,
+  TYPING_ZOOM_MERGE_GAPS,
+} from '../../../lib/typing-zoom'
 import { cn } from '../../../lib/utils'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../../ui/select'
 import { Slider } from '../../ui/slider'
 import { Button } from '../../ui/button'
 import { Collapse } from '../../ui/collapse'
+import { Switch } from '../../ui/switch'
 
 const speedOptions = Object.keys(ZOOM.SPEED_OPTIONS)
 const easingOptions = Object.keys(EASING_MAP)
 
 export function AnimationSettingsPanel() {
-  const { applyAnimationSettingsToAll } = useEditorStore.getState()
+  const { applyAnimationSettingsToAll, setTypingZoomEnabled, setTypingZoomFollowStyle, setTypingZoomMergeGap } =
+    useEditorStore.getState()
+  const typingZoomEnabled = useEditorStore((state) => state.typingZoomEnabled)
+  const typingZoomFollowStyle = useEditorStore((state) => state.typingZoomFollowStyle)
+  const typingZoomMergeGap = useEditorStore((state) => state.typingZoomMergeGapSeconds)
+  const showTypingZoom = useEditorStore((state) =>
+    !state.assetTimelineEditing && state.textCaretEvents.some((event) => 'activity' in event && event.activity),
+  )
   const savedZoomLevel = useEditorStore((state) => {
     const zoomLevels = Object.values(state.zoomRegions).map((region) => region.zoomLevel)
     if (zoomLevels.length === 0 || zoomLevels.some((zoomLevel) => zoomLevel !== zoomLevels[0])) {
@@ -65,6 +79,49 @@ export function AnimationSettingsPanel() {
 
       {/* Content */}
       <div className="flex-1 overflow-y-auto stable-scrollbar p-6 space-y-6">
+        {showTypingZoom && (
+          <div className="space-y-3 rounded-lg border border-border p-3">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <p className="text-sm font-medium text-sidebar-foreground">Zoom while typing</p>
+                <p className="text-xs text-muted-foreground">Follow the text caret during recorded typing.</p>
+              </div>
+              <Switch aria-label="Zoom while typing" checked={typingZoomEnabled} onCheckedChange={setTypingZoomEnabled} />
+            </div>
+            <div className="flex items-center justify-between gap-3">
+              <label htmlFor="typing-zoom-follow-style" className="text-sm text-sidebar-foreground">Follow style</label>
+              <Select
+                value={typingZoomFollowStyle}
+                onValueChange={(value) => setTypingZoomFollowStyle(parseTypingZoomFollowStyle(value))}
+              >
+                <SelectTrigger id="typing-zoom-follow-style" className="h-8 w-32 shrink-0">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {Object.entries(TYPING_ZOOM_FOLLOW_STYLES).map(([style, { label }]) => (
+                    <SelectItem key={style} value={style}>{label}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="flex items-center justify-between gap-3">
+              <label htmlFor="typing-zoom-merge-gap" className="text-sm text-sidebar-foreground">Merge typing pauses up to</label>
+              <Select
+                value={String(typingZoomMergeGap)}
+                onValueChange={(value) => setTypingZoomMergeGap(parseTypingZoomMergeGap(Number(value)))}
+              >
+                <SelectTrigger id="typing-zoom-merge-gap" className="h-8 w-20 shrink-0">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {TYPING_ZOOM_MERGE_GAPS.map((seconds) => (
+                    <SelectItem key={seconds} value={String(seconds)}>{seconds} s</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+        )}
         {/* Animation Settings Collapse */}
         <Collapse
           title="Animation Settings"

@@ -6,7 +6,9 @@ import type { EditorState } from '../types'
 
 export const getProjectEdits = (state: EditorState) => [
   state.frameStyles, state.aspectRatio, state.webcamLayout, state.webcamPosition, state.webcamStyles,
-  state.isWebcamVisible, state.timelineLanes, state.zoomRegions, state.cutRegions, state.speedRegions,
+  state.isWebcamVisible, state.timelineLanes, state.zoomRegions, state.typingZoomEnabled, state.typingZoomMergeGapSeconds,
+  state.typingZoomFollowStyle,
+  state.cutRegions, state.speedRegions,
   state.blurRegions, state.swapRegions, state.temporalPropertiesRegions, state.changeSoundRegions,
   state.textRegions, state.freezeFrameRegions,
   state.mediaAudioClip, state.mediaAudioRegions, state.floatingMonitors, state.floatingMonitorRegions,

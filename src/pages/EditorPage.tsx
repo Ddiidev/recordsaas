@@ -265,6 +265,10 @@ export function EditorPage() {
         delete stateToSave.voiceCleanupPreview
         delete stateToSave.voiceCleanupPreviewStatus
         stateToSave.events = storeState.metadata
+        stateToSave.textCaretEvents = storeState.textCaretEvents.map((event) => ({
+          ...event,
+          timestamp: event.timestamp * 1000,
+        }))
         delete stateToSave.metadata
 
         if (stateToSave.videoPath) stateToSave.videoPath = getMediaPathBasename(stateToSave.videoPath)

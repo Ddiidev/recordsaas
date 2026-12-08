@@ -1118,7 +1118,10 @@ export function RendererPage() {
             ),
           )
           const totalFrames = Math.floor(exportDuration * fps)
-          const hasTextOverlays = Object.keys(projectState.textRegions ?? {}).length > 0
+          const needsFrameSnapshot = Object.keys(projectState.textRegions ?? {}).length > 0 ||
+            (projectState.typingZoomEnabled !== false && Object.values(projectState.zoomRegions ?? {}).some(
+              (region) => region.mode === 'auto' && region.textCaretPath?.length,
+            ))
           log.info(
             `[RendererPage] Starting seek-driven rendering. Total frames: ${totalFrames}, Export duration: ${exportDuration.toFixed(2)}s`,
           )
@@ -1535,7 +1538,7 @@ export function RendererPage() {
               const encodeStartedAt = performance.now()
               const timestamp = (frame / fps) * 1e6
               // Canvas-backed frames can pick up a later draw while the encoder is queued.
-              const vFrame = hasTextOverlays
+              const vFrame = needsFrameSnapshot
                 ? new VideoFrame(ctx.getImageData(0, 0, outputWidth, outputHeight).data, {
                   format: 'RGBA', codedWidth: outputWidth, codedHeight: outputHeight, timestamp,
                 })

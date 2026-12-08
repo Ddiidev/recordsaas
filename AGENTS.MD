@@ -38,6 +38,7 @@ Critical rules:
 - Active recording hides the recorder window instead of minimizing it, so it does not create a Windows taskbar entry; stop/cancel restores the recorder window.
 - During active recording, the system tray menu includes `Open Window`; it restores, shows, and focuses the recorder window.
 - Session assets go in `~/.recordsaas/recording-YYYY-MM-DD_HH-mm-ss-*`, never loose in root.
+- Windows recordings start `recordsaas-text-caret.exe` when screen capture is ready. `text-caret-tracker.ts` maps physical desktop points into recording geometry and timestamps them on the same monotonic clock as video. The helper uses accessibility edit notifications and caret geometry. Recording continues if the helper cannot provide data.
 - Recorder-to-editor handoff: `project:open` only after editor emits `editor:ready-for-project`; do not rely on `did-finish-load` alone.
 
 Media URL invariant:
@@ -94,6 +95,8 @@ Media-audio contract state fields:
 Take-mode contract: `takeModeEnabled` optional (defaults legacy); `sourceDuration` = physical length, `duration` = EDL length; `takes` order canonical, positions via `positionTakes`, never serialize destination starts; `takeTransitions` only adjacent, missing = hard cut; `currentTime` = composition time; lower timeline regions stay at absolute composition seconds; imported take video → app-owned storage + CFR GOP-2s proxy via `media:prepare-take-video`.
 
 `.rsproj` compatibility defaults (when fields absent):
+
+- `textCaretEvents` defaults to an empty array and stores only position, activity and timing. Capture and saved project JSON use milliseconds. The editor converts to seconds and generates zoom regions with a relative caret path shared by preview, Take Mode and export. `typingZoomMergeGapSeconds` accepts integers from 1 to 6, defaults to 2 for older projects, and joins typing that resumes within the selected gap. `typingZoomEnabled` defaults to true and keeps stored regions available for re-enabling.
 - `mediaAudioClip = null`, `mediaAudioRegions = {}`, `changeSoundRegions = {}`
 - `textRegions = {}` and `freezeFrameRegions = {}` when absent. Keep region changes in project persistence, unsaved-change tracking and history. Text regions belong to their respective main or monitor timeline.
 - `voiceCleanupPreset = 'off'` and `voiceCleanupRumbleReduction = false` when absent. Voice cleanup works on the recorded microphone source. Use the same local FFmpeg filters for preview and export before the per-region microphone mix. `change-sound` controls microphone volume independently for a chosen interval.
@@ -168,6 +171,8 @@ Timeline geometry (`src/components/editor/Timeline.tsx`):
 Content Root lane (`CONTENT_ROOT_LANE_ID='lane-content-root'`, locked, top): only holds `cut` + `change-sound`; nothing else. Shown only with content. `addCutRegion`/`addChangeSoundRegion` fix to it. Legacy `isCutLane`/`isChangeSoundLane` removed on load, remapped. Regular lanes never accept cut/change-sound. `getFallbackLaneId` excludes it. Height 30px, `inset-y-0` blocks, neutral fill, label `z-0`. New regions ~10% video duration, clamped to next neighbor/video end. `normalizeTimelineLanes` preserves flags on import. Viewport fits Content Root + 2-3 regular lanes. Horizontal buffer `max(TIMELINE_END_BUFFER_SECONDS, maxRegionEnd - duration)`.
 
 Zoom: `w-24` slider + numeric, 1x-100x in 0.5x steps. Preserves playhead viewport coord by scaling `scrollLeft`. Recorder windows: toolbar 1220x200, preview 1220x420, settings 1380x820. Toolbar parity: Linux/macOS match Windows order. Click-through limited to win32/darwin; Linux stays interactive. Dropdowns temporarily disable click-through. Never leave click-through while pointer over toolbar.
+
+Animation → Zoom while typing appears for recordings with text edit activity. Merge typing pauses up to controls the per-project gap. Follow style persists as `typingZoomFollowStyle` with `responsive`, `balanced` (default), or `smooth` and affects the caret pan in preview and export. Timeline, preview and export show one automatic zoom when a typing region overlaps a click at the same lane priority and within the same take.
 
 Recorder startup: Settings and Import Project are available during device discovery. Record waits for devices and saved preferences. Run the 60fps analysis from Settings → Recording → Analyze. Native Adaptive uses 30fps until a valid analysis recommends 60fps.
 

@@ -63,6 +63,8 @@ export const useExportProcess = () => {
       frameStyles: fullState.frameStyles,
       aspectRatio: fullState.aspectRatio,
       zoomRegions: fullState.zoomRegions,
+      typingZoomEnabled: fullState.typingZoomEnabled,
+      typingZoomFollowStyle: fullState.typingZoomFollowStyle,
       cutRegions: fullState.cutRegions,
       speedRegions: fullState.speedRegions,
       blurRegions: fullState.blurRegions,

@@ -92,6 +92,197 @@ async function run() {
     assert.equal(result.status, 0, result.stderr)
   }
 
+  const renderer = (code) => appState.editorWin.webContents.executeJavaScript(code, true)
+  const waitFor = async (predicate, message) => {
+    for (let attempt = 0; attempt < 100; attempt++) {
+      if (await predicate()) return
+      await new Promise((resolve) => setTimeout(resolve, 50))
+    }
+    assert.fail(message)
+  }
+
+  const previewImage = async (time) => {
+    const result = await client.callTool({ name: 'editor_preview', arguments: { contextId: 'main', time } })
+    assert.equal(Boolean(result.isError), false, JSON.stringify(result.content.filter((item) => item.type === 'text')))
+    const image = result.content.find((item) => item.type === 'image')?.data
+    assert.ok(image)
+    return image
+  }
+
+  const verifyTypingZoom = async () => {
+    const { generateTypingZoomRegions, parseTypingZoomFollowStyle, TYPING_ZOOM_MERGE_GAPS } =
+      await import('../src/lib/typing-zoom.ts')
+    const { calculateZoomTransform } = await import('../src/lib/transform.ts')
+    const { createLanePrecedenceContext, createDefaultTimelineLane } = await import('../src/lib/timeline-lanes.ts')
+    const caretFixture = path.join(sandbox, 'typing-zoom-fixture')
+    await fs.mkdir(caretFixture)
+    const caretVideo = path.join(caretFixture, 'typing-source.mp4')
+    const caretMetadata = path.join(caretFixture, 'typing-source.json')
+    const caretProject = path.join(caretFixture, 'typing-source.rsproj')
+    const recordingGeometry = { x: 0, y: 0, width: 320, height: 180 }
+    const lane = createDefaultTimelineLane()
+    const laneContext = createLanePrecedenceContext([lane])
+    const sweep = {
+      id: 'typing-pan-sweep', type: 'zoom', laneId: lane.id, zIndex: 0, mode: 'auto',
+      startTime: 0, duration: 4, transitionDuration: 0.25, easing: 'Balanced', zoomLevel: 2, targetX: 0, targetY: 0,
+      textCaretPath: [[0.2, 92], [0.7, 92], [1.05, 200], [1.07, 200], [1.7, 200], [2.2, 92], [2.21, 92]]
+        .map(([timestamp, x]) => ({ timestamp, x, y: 90 })),
+    }
+    const transformAt = (time, style) =>
+      calculateZoomTransform(time, [sweep], laneContext, [], recordingGeometry, recordingGeometry, style)
+    for (const [start, frames, direction] of [[0.65, 31, -1], [1.65, 37, 1]]) {
+      const positions = Array.from({ length: frames }, (_, frame) => transformAt(start + frame / 30).translateX)
+      const steps = positions.slice(1).map((position, index) => direction * (position - positions[index]))
+      assert.ok(steps.every(step => step >= -0.001 && step < 16), 'The caret pan jumped or reversed during a lateral sweep')
+      assert.ok(steps.filter(step => step > 0.5).length >= 8, 'The caret pan did not use intermediate frames')
+      assert.ok(direction * (positions.at(-1) - positions[0]) > 90, 'The camera fell behind the caret')
+    }
+    transformAt(3.7)
+    const sequential = transformAt(3.85)
+    transformAt(0.8)
+    assert.deepEqual(transformAt(3.85), sequential, 'Seeking changed the caret pan at the same video time')
+    const responsivePan = transformAt(1.02, 'responsive').translateX
+    const balancedPan = transformAt(1.02, 'balanced').translateX
+    const smoothPan = transformAt(1.02, 'smooth').translateX
+    assert.ok(responsivePan < balancedPan && balancedPan < smoothPan, 'Follow styles did not change responsiveness')
+    assert.equal(transformAt(1.02).translateX, balancedPan, 'Balanced did not preserve the default pan')
+    assert.equal(parseTypingZoomFollowStyle('constructor'), 'balanced', 'Invalid saved styles did not fall back')
+    for (const gap of TYPING_ZOOM_MERGE_GAPS) {
+      const regionsForPause = (pause, losesCaret) => Object.values(generateTypingZoomRegions([
+        { timestamp: 1.101, x: 38, y: 48, activity: true },
+        ...(losesCaret ? [{ timestamp: 1.2, available: false }] : []),
+        { timestamp: 1.101 + pause, x: 282, y: 130, activity: true },
+      ], recordingGeometry, 'lane-1', gap, 10))
+      assert.equal(regionsForPause(gap, true).length, 1, `A pause of exactly ${gap}s was split`)
+      const [first, second] = regionsForPause(gap + 0.01, false)
+      assert.ok(second && first.startTime + first.duration <= second.startTime, `Regions overlapped after a pause above ${gap}s`)
+    }
+    fixture([
+      '-f', 'lavfi', '-i', 'smptebars=size=320x180:rate=30', '-t', '6',
+      '-c:v', 'libx264', '-pix_fmt', 'yuv420p', caretVideo,
+    ])
+    const textCaretEvents = [
+      ...[850, 1060, 1320, 1580, 1810].map((timestamp) => ({ timestamp, x: 38, y: 48, activity: true })),
+      { timestamp: 2000, available: false },
+      ...[3650, 3870, 4140, 4400, 4660].map((timestamp) => ({ timestamp, x: 282, y: 130, activity: true })),
+    ]
+    const mouseEvents = [
+      { type: 'click', pressed: true, timestamp: 500, x: 160, y: 90 },
+      { type: 'move', timestamp: 1800, x: 160, y: 90 },
+    ]
+    await fs.writeFile(caretMetadata, JSON.stringify({
+      platform: 'win32', recordingGeometry, textCaretEvents, events: mouseEvents,
+    }))
+    await fs.writeFile(caretProject, JSON.stringify({ videoPath: caretVideo, metadataPath: caretMetadata, duration: 6 }))
+    await longCommand('project.open', { path: caretProject })
+    await renderer('document.querySelector(\'[aria-label="Animation"]\').click()')
+    const typingSwitch = JSON.stringify('[role="switch"][aria-label="Zoom while typing"]')
+    const typingZoomState = () =>
+      renderer('document.querySelector(' + typingSwitch + ')?.getAttribute("aria-checked")')
+    const toggleTypingZoom = () => renderer('document.querySelector(' + typingSwitch + ').click()')
+    const selectValue = (id) => renderer(`document.getElementById(${JSON.stringify(id)})?.textContent.trim()`)
+    const choose = async (id, label) => {
+      await renderer(`document.getElementById(${JSON.stringify(id)})
+        .dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', bubbles:true, cancelable:true}))`)
+      await waitFor(() => renderer(`Boolean([...document.querySelectorAll('[role=option]')]
+        .some(el => el.textContent.trim() === ${JSON.stringify(label)}))`), `Option ${label} did not open`)
+      await renderer(`[...document.querySelectorAll('[role=option]')]
+        .find(el => el.textContent.trim() === ${JSON.stringify(label)}).click()`)
+      await waitFor(async () => (await selectValue(id)) === label, `Select did not change to ${label}`)
+    }
+    const gapSelect = 'typing-zoom-merge-gap'
+    const styleSelect = 'typing-zoom-follow-style'
+    const timelineZooms = () => renderer(`[...document.querySelectorAll('[data-region-id^="auto-zoom-"]')]
+      .map(el => el.dataset.regionId)`)
+    const samplePixels = (inputArgs, input) => {
+      const result = spawnSync(getFFmpegPath(), [
+        '-hide_banner', '-loglevel', 'error', ...inputArgs,
+        '-vf', 'scale=32:18', '-frames:v', '1', '-pix_fmt', 'rgb24', '-threads', '1', '-f', 'rawvideo', '-',
+      ], { windowsHide: true, input })
+      assert.equal(result.status, 0, result.stderr?.toString())
+      assert.equal(result.stdout.length, 32 * 18 * 3)
+      return result.stdout
+    }
+    const previewPixels = async (time) =>
+      samplePixels(['-i', 'pipe:0'], Buffer.from(await previewImage(time), 'base64'))
+    const frameDistance = (first, second) =>
+      first.reduce((difference, value, index) => difference + Math.abs(value - second[index]), 0) / first.length
+    await waitFor(async () => (await typingZoomState()) === 'true', 'Typing zoom was not enabled for captured samples')
+    assert.equal(await selectValue(gapSelect), '2 s', 'A project without a merge gap did not default to 2 s')
+    assert.equal(await selectValue(styleSelect), 'Balanced', 'A project without a follow style did not default to Balanced')
+    assert.deepEqual(await timelineZooms(), ['auto-zoom-typing-850'], 'Overlapping automatic click was shown with typing')
+    const leftCaretFrame = await previewPixels(1.65)
+    const rightCaretFrame = await previewPixels(4.4)
+    const pausedCaretFrame = await previewPixels(5.85)
+    const intermediatePreview = await previewPixels(3.56)
+    assert.ok(frameDistance(leftCaretFrame, rightCaretFrame) > 10, 'Preview did not follow the changing caret position')
+    assert.ok([leftCaretFrame, rightCaretFrame].every(frame => frameDistance(frame, intermediatePreview) > 5),
+      'Preview did not draw an intermediate pan position')
+    assert.ok(frameDistance(leftCaretFrame, await previewPixels(3.1)) < 3, 'Preview zoomed out inside the merged pause')
+    await choose(gapSelect, '1 s')
+    assert.deepEqual(await timelineZooms(), ['auto-zoom-typing-850', 'auto-zoom-typing-3650'], 'The shorter gap did not split typing')
+    assert.ok(frameDistance(pausedCaretFrame, await previewPixels(3.1)) < 3, 'The split did not release the zoom')
+    await command('history.undo')
+    await waitFor(async () => (await selectValue(gapSelect)) === '2 s', 'Undo did not restore the gap')
+    await choose(gapSelect, '3 s')
+    await choose(styleSelect, 'Responsive')
+    const responsiveFrame = await previewPixels(3.56)
+    await choose(styleSelect, 'Smooth')
+    const smoothFrame = await previewPixels(3.56)
+    assert.ok(frameDistance(responsiveFrame, smoothFrame) > 5, 'Changing the follow style did not affect the preview')
+    await command('history.undo')
+    await waitFor(async () => (await selectValue(styleSelect)) === 'Responsive', 'Undo did not restore the follow style')
+    await choose(styleSelect, 'Smooth')
+    await toggleTypingZoom()
+    await waitFor(async () => (await typingZoomState()) === 'false', 'Typing zoom switch did not turn off')
+    assert.deepEqual(await timelineZooms(), ['auto-zoom-500-0'], 'Disabling typing did not restore the overlapping click')
+    const disabledCaretFrame = await previewPixels(2.25)
+    assert.ok(frameDistance(rightCaretFrame, disabledCaretFrame) > 10, 'Typing zoom was still applied when disabled')
+    assert.ok(frameDistance(pausedCaretFrame, await previewPixels(5.85)) < 3, 'Preview retained its zoom after the typing pause')
+    assert.ok(frameDistance(disabledCaretFrame, pausedCaretFrame) > 10, 'Disabling typing zoom also disabled mouse zoom')
+    const savedCaretProject = await longCommand('project.save', { name: 'Typing zoom verification' })
+    await longCommand('project.open', { path: path.join(savedCaretProject.filePath, 'project.rsproj') })
+    await renderer('document.querySelector(\'[aria-label="Animation"]\').click()')
+    await waitFor(async () => (await typingZoomState()) === 'false', 'Typing zoom switch did not survive reopening')
+    assert.equal(await selectValue(gapSelect), '3 s', 'The merge gap did not survive reopening')
+    assert.equal(await selectValue(styleSelect), 'Smooth', 'The follow style did not survive reopening')
+    await toggleTypingZoom()
+    await waitFor(async () => (await typingZoomState()) === 'true', 'Typing zoom switch did not turn back on')
+    assert.ok(frameDistance(await previewPixels(4.4), rightCaretFrame) < 3, 'Re-enabling changed the generated zoom')
+    const exportTypingZoom = async (file) => {
+      const outputPath = path.join(sandbox, file)
+      assert.equal((await longCommand('export.start', {
+        settings: { format: 'mp4', resolution: '480p', fps: 30, quality: 'low', adaptiveRender: false },
+        outputPath,
+      })).success, true)
+      return (time) => samplePixels(['-ss', String(time), '-i', outputPath])
+    }
+    const smoothExport = await exportTypingZoom('typing-zoom-smooth.mp4')
+    const leftExport = smoothExport(2.8)
+    const rightExport = smoothExport(4.4)
+    const pausedExport = smoothExport(5.85)
+    assert.ok(frameDistance(leftExport, rightExport) > 10, 'Export did not follow the moving caret')
+    const exportPanDistances = [3.55, 3.6, 3.65, 3.7, 3.75].map(time => {
+      const frame = smoothExport(time)
+      return Math.min(frameDistance(leftExport, frame), frameDistance(rightExport, frame))
+    })
+    assert.ok(exportPanDistances.filter(distance => distance > 5).length >= 2,
+      `MP4 did not contain an intermediate pan position: ${exportPanDistances}`)
+    assert.ok(frameDistance(leftExport, smoothExport(3.1)) < 4, 'Export zoomed out inside the merged pause')
+    assert.ok(frameDistance(rightExport, pausedExport) > 10, 'Export did not zoom back out during the pause')
+    await choose(styleSelect, 'Responsive')
+    const responsiveExport = await exportTypingZoom('typing-zoom-responsive.mp4')
+    const styleDistances = [3.53, 3.6, 3.67].map(time => frameDistance(smoothExport(time), responsiveExport(time)))
+    assert.ok(styleDistances.filter(distance => distance > 5).length >= 2,
+      `MP4 did not apply the selected follow style: ${styleDistances}`)
+    await command('take.mode', { enabled: true })
+    assert.equal((await timelineZooms()).length, 1, 'Take Mode showed overlapping automatic zooms')
+    const takeDuringPause = await previewPixels(3.1)
+    const takeAfterTyping = await previewPixels(5.85)
+    assert.ok(frameDistance(takeDuringPause, takeAfterTyping) > 10, 'Take Mode zoomed out inside the merged pause')
+    console.log('[verify-mcp] Typing zoom merged pauses, resolved click overlap and preserved the follow style in preview, project save and MP4.')
+  }
+
   try {
     if (phase === 'restart') {
       const status = await manager.initializeMcpServer()
@@ -103,6 +294,11 @@ async function run() {
       await manager.configureMcpSettings({ enabled: false })
       assert.equal(manager.getMcpServerStatus().running, false)
       console.log('[verify-mcp] Restart persistence and disable passed.')
+    } else if (phase === 'typing-zoom') {
+      const status = await manager.configureMcpSettings({ enabled: true, port: await freePort() })
+      client = await connect(status.endpoint)
+      await verifyTypingZoom()
+      await client.close()
     } else {
       assert.deepEqual(manager.getMcpSettings(), { enabled: false, port: 32123 })
       assert.equal((await manager.initializeMcpServer()).running, false)
@@ -165,14 +361,6 @@ async function run() {
       await longCommand('project.openVideo', { path: video })
       assert.equal((await state()).summary.projectOpen, true)
       assert.ok((await state()).summary.durationSeconds > 5.9)
-      const renderer = (code) => appState.editorWin.webContents.executeJavaScript(code, true)
-      const waitFor = async (predicate, message) => {
-        for (let attempt = 0; attempt < 100; attempt++) {
-          if (await predicate()) return
-          await new Promise((resolve) => setTimeout(resolve, 50))
-        }
-        assert.fail(message)
-      }
       const previewMedia = () => renderer(`[...document.querySelectorAll('video, audio')]
         .filter(element => element.currentSrc)
         .map(element => ({ paused: element.paused, seeking: element.seeking, time: element.currentTime }))`)
@@ -259,13 +447,6 @@ async function run() {
       await command('playback.seek', { time: 0 })
       console.log('[verify-mcp] Save shortcut, close prompt, timeline fit, batch cuts, navigation and undo passed.')
 
-      const previewImage = async (time) => {
-        const result = await client.callTool({ name: 'editor_preview', arguments: { contextId: 'main', time } })
-        assert.equal(Boolean(result.isError), false, JSON.stringify(result.content.filter((item) => item.type === 'text')))
-        const image = result.content.find((item) => item.type === 'image')?.data
-        assert.ok(image)
-        return image
-      }
       const originalTextFrame = await previewImage(2)
       const textOverlay = await command('region.add', {
         regionType: 'text', startTime: 1.5, duration: 1,
@@ -318,7 +499,10 @@ async function run() {
 
       const { PRELOAD_SCRIPT, RENDERER_DIST } = await import('../electron/main/lib/constants.ts')
       const recoveryBuild = path.join(sandbox, 'editor-recovery')
-      await fs.cp(RENDERER_DIST, recoveryBuild, { recursive: true })
+      await fs.cp(RENDERER_DIST, recoveryBuild, {
+        recursive: true,
+        filter: (source) => !path.relative(RENDERER_DIST, source).split(path.sep)[0].endsWith('-unpacked'),
+      })
       const recoveryAssets = path.join(recoveryBuild, 'assets')
       const editorChunk = (await fs.readdir(recoveryAssets)).find((name) => /^EditorPage-.*\.js$/.test(name))
       assert.ok(editorChunk)
@@ -655,6 +839,7 @@ async function run() {
       await longCommand('project.open', { path: savedProjectPath })
       assert.equal((await state('appearance')).data.frameStyles.padding, 24)
       assert.ok((await state()).summary.monitorAssetCount >= 2)
+
       const legacyPath = path.join(sandbox, 'legacy.rsproj')
       await fs.writeFile(
         legacyPath,
@@ -801,6 +986,7 @@ async function run() {
       )
       console.log('[verify-mcp] Export cancellation, retry and destination failure preserved existing files.')
 
+
       await client.close()
       const nextPort = await freePort()
       await renderer(`document.querySelector('button[aria-label="Open Settings"]').click()`)
@@ -876,6 +1062,12 @@ async function run() {
         recorder.destroy()
       }
       console.log('[verify-mcp] Recorder label and recent-project search passed.')
+
+      client = await connect(manager.getMcpServerStatus().endpoint)
+      await verifyTypingZoom()
+      await client.close()
+
+
     }
     await manager.stopMcpServer()
     appState.editorWin?.destroy()

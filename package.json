@@ -15,7 +15,8 @@
   "version": "2.0.2",
   "type": "module",
   "scripts": {
-    "setup:binaries": "node scripts/ensure-binaries.mjs",
+    "setup:binaries": "node scripts/ensure-binaries.mjs && npm run build:caret-helper",
+    "build:caret-helper": "node scripts/build-caret-helper.mjs",
     "analyze:export-benchmark": "node scripts/analyze-export-benchmark.mjs",
     "verify:export-startup": "node scripts/verify-export-startup.mjs",
     "verify:video-chunked-reader": "node scripts/verify-video-chunked-reader.mjs",

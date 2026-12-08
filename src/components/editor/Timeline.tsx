@@ -18,6 +18,7 @@ import { formatTime, calculateRulerInterval } from '../../lib/utils'
 import { TIMELINE } from '../../lib/constants'
 import { useTimelineInteraction } from '../../hooks/useTimelineInteraction'
 import { sortTimelineLanes, getFallbackLaneId } from '../../lib/timeline-lanes'
+import { getVisibleZoomRegions } from '../../lib/typing-zoom'
 import { ContextMenu, ContextMenuItem } from '../ui/context-menu'
 import { SimpleTooltip } from '../ui/tooltip'
 import type { TimelineRegion } from '../../types'
@@ -682,11 +683,12 @@ export function Timeline({
     textRegions,
     freezeFrameRegions,
   } = useAllRegions()
+  const typingZoomEnabled = useEditorStore((state) => state.typingZoomEnabled)
   const floatingMonitors = useEditorStore((state) => state.floatingMonitors)
 
   const allRegionsToRender = useMemo(() => {
     const combined = [
-      ...Object.values(zoomRegions),
+      ...getVisibleZoomRegions(zoomRegions, typingZoomEnabled),
       ...Object.values(cutRegions),
       ...Object.values(speedRegions),
       ...Object.values(blurRegions),
@@ -704,6 +706,7 @@ export function Timeline({
     return combined
   }, [
     zoomRegions,
+    typingZoomEnabled,
     cutRegions,
     speedRegions,
     blurRegions,

@@ -1,4 +1,5 @@
 import type { TakeTransitionStyle, TakeTransitionType } from '../lib/take-transitions'
+import type { TypingZoomFollowStyle, TypingZoomMergeGap } from '../lib/typing-zoom'
 export type { TakeTransitionType } from '../lib/take-transitions'
 
 // --- Types ---
@@ -125,6 +126,8 @@ export interface ZoomRegion {
   targetY: number
   mode: 'auto' | 'fixed'
   zIndex: number
+  /** Caret positions in recording coordinates and seconds from the original zoom region. */
+  textCaretPath?: TextCaretPosition[]
   generatedTakeId?: string
   generatedEffectStartTime?: number
   generatedEffectDuration?: number
@@ -363,6 +366,14 @@ export interface MetaDataItem {
   pressed?: boolean
   cursorImageKey?: string
 }
+
+export interface TextCaretPosition {
+  timestamp: number
+  x: number
+  y: number
+}
+
+export type TextCaretEvent = (TextCaretPosition & { activity: boolean }) | { timestamp: number; available: false }
 
 export interface CursorFrame {
   width: number
@@ -626,6 +637,10 @@ export interface ProjectState {
   screenSize: ScreenSize | null
   canvasDimensions: Dimensions
   metadata: MetaDataItem[]
+  textCaretEvents: TextCaretEvent[]
+  typingZoomEnabled: boolean
+  typingZoomMergeGapSeconds: TypingZoomMergeGap
+  typingZoomFollowStyle: TypingZoomFollowStyle
   duration: number
   cursorImages: Record<string, CursorImage>
   cursorBitmapsToRender: Map<string, CursorImageBitmap>
@@ -656,6 +671,9 @@ export interface ProjectActions {
   setPostProcessingCursorScale: (scale: number) => Promise<void>
   reloadCursorTheme: (themeName: string) => Promise<void>
   setHasAudioTrack: (hasAudio: boolean) => void
+  setTypingZoomEnabled: (enabled: boolean) => void
+  setTypingZoomMergeGap: (seconds: TypingZoomMergeGap) => void
+  setTypingZoomFollowStyle: (style: TypingZoomFollowStyle) => void
   updateSystemAudioSettings: (settings: { volume?: number; isMuted?: boolean }) => void
   setRecordingSyncOffsetMs: (offsetMs: number) => void
   setSystemAudioSyncOffsetMs: (offsetMs: number) => void
@@ -885,7 +903,7 @@ export type RenderableState = Pick<
   | 'syncOffset'
   | 'cursorTheme'
   | 'cursorStyles'
->
+> & { typingZoomEnabled?: boolean; typingZoomFollowStyle?: TypingZoomFollowStyle }
 
 // Combined state type for the editor store
 export type EditorState = ProjectState &
