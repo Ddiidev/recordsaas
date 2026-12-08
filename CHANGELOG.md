@@ -1,3 +1,10 @@
+# [2.12.0](https://github.com/Ddiidev/recordsaas/compare/v2.11.0...v2.12.0) (2026-12-08)
+
+
+### Features
+
+* **editor:** expand editing tools and export controls ([67f8e5c](https://github.com/Ddiidev/recordsaas/commit/67f8e5c423074e47896ffc82e04743ce4c6c9ba9))
+
 # [2.11.0](https://github.com/Ddiidev/recordsaas/compare/v2.10.1...v2.11.0) (2026-12-07)
 
 
