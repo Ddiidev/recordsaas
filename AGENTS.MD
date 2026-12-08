@@ -161,7 +161,7 @@ Timeline geometry (`src/components/editor/Timeline.tsx`):
 - Resize handles centered on boundary, may extend outside; never both inside width (<40px). Visible only on select/hover. Cut blocks stay draggable after selection.
 - Playhead: drag from full control line, `ew-resize`. Scrub: continuous from mousedown through window mousemove, clamp to duration, preserve playback state. `currentTime` = operational (never undo/redo); playhead subscription must not re-render full timeline.
 - Scrub: coalesce with rAF, one decoder seek in flight, last target only, pause audio without timestamp changes. Final `seeked` listener before final seek, release scrub next frame. Fallback cap 1.5s. Preview must not subscribe full tree to `currentTime` during scrub (image-asset editing = exception, no video `seeked`).
-- Preview: one pending rAF max; skip duplicate if `getVideoPlaybackQuality().totalVideoFrames` unchanged. `canvasDimensions` = canonical export geometry; preview uses capped backing raster.
+- Preview: one pending frame callback max. Ordinary playback follows decoded screen frames. `canvasDimensions` = canonical export geometry; preview uses capped backing raster.
 - Audio/monitor seek: single-flight queue per `HTMLMediaElement`, last target only. Never write `currentTime` from every `timeupdate`. `play()` serialized; `AbortError` expected, retry once. Monitor `seeked` after main = schedule one redraw.
 - Ruler/playhead listeners installed at `mousedown` (not post-render effect); fast click must not lose `mouseup`.
 
@@ -238,7 +238,7 @@ Simulation: UI tweak → H2/H3 first. Media-audio → H4/H5 first. IPC/export �
 - **2026-08-25 Capture-origin sync**: webcam records in a separate FFmpeg process (`buildWin32SplitWebcamFfmpegSpecs`). `captureSourceOffsetsMs` automatically maps each recorded source to timeline zero; `webcamSyncOffsetMs` adds a reversible device-chain residual (for example scrcpy + OBS), defaulting to `0` for native webcams. Raw AAC/ADTS and MP3 header duration may be a bitrate estimate; capture-origin measurement must use the final packet timestamp from FFmpeg progress, not the `Duration:` header.
 - **2026-06-22 WASAPI downmix**: devices like SteelSeries Sonar (8ch/7.1) lose ~10dB with standard FFmpeg downmix. Fix: `-af pan=stereo|c0=FL|c1=FR,aresample=async=1` (strict FL/FR capture, no matrix). Also: C# gap-filling changed from `Stopwatch` 40ms tolerance to `totalBytesWritten` tracking with 250ms tolerance (old 40ms injected micro-silence into valid samples). Preview decoupled: mic `volume`/`isMuted` must not apply to `systemAudio`/`mediaAudio` elements (they have own `systemAudioVolume`/`systemAudioMuted`).
 - **Preview pipeline**: `systemAudioMuted=true` does not prevent decode. Muted raw ADTS can reach corrupt packet → Chromium `PIPELINE_ERROR_DECODE`. Muted + corrupt audio must be isolated from playback.
-- **Composed preview**: gated by new main-screen frames. While main screen stuck seeking, duplicate-frame fast path skips webcam sync/drawing; both sources look frozen even when hidden webcam recovered. Diagnose element state separately from canvas result.
+- **Composed preview**: schedule ordinary playback by new screen frames with `requestVideoFrameCallback`. Polling `getVideoPlaybackQuality().totalVideoFrames` can leave the preview behind while the media clock advances. Keep animation-frame scheduling for Take Mode, held frames, and independent video layers.
 
 ## Maintenance Rule
 

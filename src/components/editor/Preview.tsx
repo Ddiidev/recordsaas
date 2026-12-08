@@ -482,10 +482,9 @@ export const Preview = memo(
         }),
       [floatingMonitors, takes],
     )
-    const animationFrameId = useRef<number | null>(null)
+    const cancelScheduledRenderRef = useRef<(() => void) | null>(null)
     const monitorRenderFrameRef = useRef<number | null>(null)
     const lastUiSyncAtRef = useRef(0)
-    const lastRenderedMainVideoFrameCountRef = useRef<number | null>(null)
     const takePlaybackFrameRef = useRef<number | null>(null)
     const [playbackUiTime, setPlaybackUiTime] = useState(0)
     const [previewStageSize, setPreviewStageSize] = useState({ width: 0, height: 0 })
@@ -981,12 +980,19 @@ export const Preview = memo(
 
     const renderCanvas = useCallback(() => {
       if (suspendRendering) return
-      const scheduleNextRender = () => {
-        if (animationFrameId.current !== null) return
-        animationFrameId.current = window.requestAnimationFrame(() => {
-          animationFrameId.current = null
+      const scheduleNextRender = (frameSource?: HTMLVideoElement) => {
+        if (cancelScheduledRenderRef.current) return
+        const renderNext = () => {
+          cancelScheduledRenderRef.current = null
           renderCanvas()
-        })
+        }
+        if (frameSource?.requestVideoFrameCallback) {
+          const id = frameSource.requestVideoFrameCallback(renderNext)
+          cancelScheduledRenderRef.current = () => frameSource.cancelVideoFrameCallback(id)
+        } else {
+          const id = window.requestAnimationFrame(renderNext)
+          cancelScheduledRenderRef.current = () => window.cancelAnimationFrame(id)
+        }
       }
       const canvas = canvasRef.current
       const video = videoRef.current
@@ -1003,7 +1009,6 @@ export const Preview = memo(
         return
       }
 
-      const mainVideoFrameCount = video?.getVideoPlaybackQuality?.().totalVideoFrames
       const sceneTime = state.takeModeEnabled || !video ? state.currentTime : toTimelineTime(video.currentTime)
       const hold = state.assetTimelineEditing ? null : getFreezeFrameSource(
         state,
@@ -1029,24 +1034,6 @@ export const Preview = memo(
       const webcamNeedsContinuousRedraw = Boolean(
         state.isWebcamVisible && webcamVideo && webcamVideo.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA,
       )
-
-      // Canvas work is costly. A 30 fps source can otherwise be composited twice per browser frame.
-      // When the webcam is active, the canvas must keep updating even if the screen
-      // decoder repeats/skips a frame; otherwise the webcam overlay looks frozen.
-      if (
-        !isEditingImageAsset &&
-        video &&
-        state.isPlaying &&
-        !isTimelineScrubbing &&
-        !state.takeModeEnabled &&
-        !heldScreen &&
-        !webcamNeedsContinuousRedraw &&
-        mainVideoFrameCount !== undefined &&
-        lastRenderedMainVideoFrameCountRef.current === mainVideoFrameCount
-      ) {
-        scheduleNextRender()
-        return
-      }
 
       const floatingMonitorSources = Object.fromEntries([
         ...Array.from(floatingMonitorVideoRefs.current.entries())
@@ -1210,9 +1197,11 @@ export const Preview = memo(
         cursorTime,
       )
       drawTimelineText(ctx, state.textRegions, state.timelineLanes, sceneTime, canvas.width, canvas.height)
-      lastRenderedMainVideoFrameCountRef.current = mainVideoFrameCount ?? null
       if (state.isPlaying) {
-        scheduleNextRender()
+        // A held screen and independent video layers can change between screen frames.
+        const followsScreenFrames = !isTimelineScrubbing && !heldScreen &&
+          !webcamNeedsContinuousRedraw && floatingMonitorVideoRefs.current.size === 0
+        scheduleNextRender(followsScreenFrames ? video : undefined)
       }
     }, [
       videoRef, bgImages, isTimelineScrubbing, isEditingImageAsset, suspendRendering,
@@ -1291,13 +1280,10 @@ export const Preview = memo(
     }, [webcamVideoUrl, webcamStyles.backgroundRemovalMode, cameraCompareMode, renderCanvas])
 
     useEffect(() => {
-      if (isPlaying) lastRenderedMainVideoFrameCountRef.current = null
       renderCanvas()
       return () => {
-        if (animationFrameId.current !== null) {
-          cancelAnimationFrame(animationFrameId.current)
-          animationFrameId.current = null
-        }
+        cancelScheduledRenderRef.current?.()
+        cancelScheduledRenderRef.current = null
         if (monitorRenderFrameRef.current !== null) {
           cancelAnimationFrame(monitorRenderFrameRef.current)
           monitorRenderFrameRef.current = null
@@ -1802,7 +1788,10 @@ export const Preview = memo(
     const handleVideoSeeked = useCallback(() => {
       const video = videoRef.current
       if (!video) return
-      if (takeModeEnabled) return
+      if (takeModeEnabled) {
+        if (!useEditorStore.getState().isPlaying) renderCanvas()
+        return
+      }
 
       const timelineTime = toTimelineTime(video.currentTime)
       setPlaybackUiTime(timelineTime)
