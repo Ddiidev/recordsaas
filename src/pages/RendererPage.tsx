@@ -5,6 +5,10 @@ import { Background, EditorState, EditorActions, CursorTheme, CursorFrame, Curso
 import { ExportSettings } from '../components/editor/ExportModal'
 import { RESOLUTIONS } from '../lib/constants'
 import { drawScene } from '../lib/renderer'
+import { drawTimelineText } from '../lib/timeline-text'
+import { getFreezeFrameSource } from '../lib/freeze-frame'
+import type { FreezeFrameSource } from '../lib/freeze-frame'
+import { getPersonSegmentationError, preparePersonSegmentation } from '../lib/webcam-segmentation'
 import { prepareCursorBitmaps, mapExportTimeToSourceTime, calculateExportDuration } from '../lib/utils'
 import { normalizeMediaPath, toMediaUrl } from '../lib/media-url'
 import {
@@ -798,6 +802,11 @@ export function RendererPage() {
         const webcamVideo = webcamVideoRef.current
         let frameProvider: VideoFrameProvider | null = null
         let webcamFrameProvider: VideoFrameProvider | null = null
+        let heldFrame: { path: string; sourceTime: number; frame: VideoFrame } | null = null
+        const releaseHeldFrame = () => {
+          heldFrame?.frame.close()
+          heldFrame = null
+        }
         const floatingMonitorFrameProviders = new Map<string, VideoFrameProvider>()
         const takeFrameProviders = new Map<string, Promise<VideoFrameProvider>>()
         const takeProviderLastRequestedTimes = new Map<string, number>()
@@ -914,6 +923,8 @@ export function RendererPage() {
             projectStateWithCursorBitmaps.webcamVideoPath &&
             typeof projectStateWithCursorBitmaps.webcamVideoPath === 'string',
           )
+          const usePersonSegmentation = hasWebcam && projectState.webcamStyles.backgroundRemovalMode === 'person'
+          if (usePersonSegmentation) await preparePersonSegmentation()
           const floatingMonitorPaths = Object.entries(projectStateWithCursorBitmaps.floatingMonitors || {}).filter(
             ([, monitor]) => typeof monitor.path === 'string' && monitor.path.length > 0 && monitor.kind !== 'image',
           )
@@ -926,6 +937,22 @@ export function RendererPage() {
             (isTakeMode ? 2 : 1 + (hasWebcam ? 1 : 0)) + floatingMonitorPaths.length,
           )
           const memoryController = createExportMemoryController(memoryBudget)
+          const resolveHeldFrame = async (hold: FreezeFrameSource | null) => {
+            if (hold && heldFrame?.path === hold.path && heldFrame.sourceTime === hold.sourceTime) {
+              return heldFrame.frame
+            }
+            releaseHeldFrame()
+            if (!hold) return null
+            const provider = await createVideoFrameProvider(hold.path, memoryBudget, memoryController)
+            try {
+              const frame = await provider.getFrameForTime(hold.sourceTime)
+              if (!frame) throw new Error('Could not decode the frozen frame.')
+              heldFrame = { path: hold.path, sourceTime: hold.sourceTime, frame }
+              return frame
+            } finally {
+              provider.close()
+            }
+          }
           const releaseTakeProvider = (key: string) => {
             const provider = takeFrameProviders.get(key)
             if (!provider) return
@@ -1090,6 +1117,7 @@ export function RendererPage() {
             ),
           )
           const totalFrames = Math.floor(exportDuration * fps)
+          const hasTextOverlays = Object.keys(projectState.textRegions ?? {}).length > 0
           log.info(
             `[RendererPage] Starting seek-driven rendering. Total frames: ${totalFrames}, Export duration: ${exportDuration.toFixed(2)}s`,
           )
@@ -1277,6 +1305,9 @@ export function RendererPage() {
             const takeMapping = isTakeMode
               ? mapCompositionTimeToTake(sourceTimestamp, projectState.takes, projectState.takeTransitions)
               : null
+            const hold = getFreezeFrameSource(projectState, sourceTimestamp, toRecordingSourceTime)
+            const heldScreen = await resolveHeldFrame(hold)
+            const cursorTime = hold?.frameTime ?? sourceTimestamp
 
             if (!isTakeMode && useDecoder && frameProvider) {
               const mainDecodeStartedAt = performance.now()
@@ -1409,17 +1440,14 @@ export function RendererPage() {
                 const takeContext = takeCanvas.getContext('2d', { alpha: false })
                 if (!takeContext) throw new Error('Failed to create take transition canvas.')
                 const isFullFrame = source.take.source.kind !== 'recording-screen'
-                const takePosition = takePositionsById.get(source.take.id)
-                const takeEffects = takePosition
-                  ? {
-                      zoomRegions: getTakeScopedZoomRegions(projectStateWithCursorBitmaps.zoomRegions, source.take.id),
-                      metadata: mapTakeMetadataToComposition(
-                        projectStateWithCursorBitmaps.metadata,
-                        source.take,
-                        takePosition.start,
-                      ),
-                    }
-                  : { zoomRegions: projectStateWithCursorBitmaps.zoomRegions, metadata: [] }
+                const cursorTake = hold ? hold.take : source.take
+                const cursorPosition = cursorTake && takePositionsById.get(cursorTake.id)
+                const takeEffects = {
+                  zoomRegions: getTakeScopedZoomRegions(projectStateWithCursorBitmaps.zoomRegions, source.take.id),
+                  metadata: cursorTake?.source.kind === 'recording-screen' && cursorPosition
+                    ? mapTakeMetadataToComposition(projectStateWithCursorBitmaps.metadata, cursorTake, cursorPosition.start)
+                    : [],
+                }
                 const takeState = isFullFrame
                   ? {
                       ...projectStateWithCursorBitmaps,
@@ -1440,7 +1468,7 @@ export function RendererPage() {
                   await drawScene(
                     takeContext,
                     takeState,
-                    takeFrame,
+                    heldScreen || takeFrame,
                     takeWebcamFrame,
                     sourceTimestamp,
                     outputWidth,
@@ -1454,6 +1482,10 @@ export function RendererPage() {
                       : undefined,
                     exportSettings.quality,
                     floatingMonitorFrames,
+                    undefined,
+                    'main',
+                    1,
+                    cursorTime,
                   )
                 } finally {
                   takeFrame.close()
@@ -1498,7 +1530,7 @@ export function RendererPage() {
               await drawScene(
                 ctx,
                 projectStateWithCursorBitmaps,
-                mainFrame!,
+                heldScreen || mainFrame!,
                 webcamFrameToUse,
                 sourceTimestamp,
                 outputWidth,
@@ -1507,8 +1539,15 @@ export function RendererPage() {
                 webcamFrameDimensions,
                 exportSettings.quality,
                 floatingMonitorFrames,
+                undefined,
+                'main',
+                1,
+                cursorTime,
               )
             }
+            drawTimelineText(ctx, projectState.textRegions, projectState.timelineLanes, sourceTimestamp, outputWidth, outputHeight)
+            const segmentationError = usePersonSegmentation ? getPersonSegmentationError() : null
+            if (segmentationError) throw segmentationError
             mainFrame?.close()
             webcamFrame?.close()
             Object.values(floatingMonitorFrames).forEach(({ source }) => {
@@ -1519,7 +1558,12 @@ export function RendererPage() {
             if (videoEncoder) {
               const encodeStartedAt = performance.now()
               const timestamp = (frame / fps) * 1e6
-              const vFrame = new VideoFrame(canvas, { timestamp })
+              // Canvas-backed frames can pick up a later draw while the encoder is queued.
+              const vFrame = hasTextOverlays
+                ? new VideoFrame(ctx.getImageData(0, 0, outputWidth, outputHeight).data, {
+                  format: 'RGBA', codedWidth: outputWidth, codedHeight: outputHeight, timestamp,
+                })
+                : new VideoFrame(canvas, { timestamp })
               const keyFrame = frame % keyFrameIntervalFrames === 0
               videoEncoder.encode(vFrame, { keyFrame })
               vFrame.close()
@@ -1617,6 +1661,8 @@ export function RendererPage() {
             metrics: { error: message },
           })
           window.electronAPI.sendRenderError({ error: message })
+        } finally {
+          releaseHeldFrame()
         }
       },
     )

@@ -2,6 +2,11 @@ import { spawn } from 'node:child_process'
 import fs from 'node:fs/promises'
 import { getFFmpegPath } from '../../lib/utils'
 import { normalizeMediaPath } from '../../lib/media-url'
+import path from 'node:path'
+import os from 'node:os'
+import type { ChildProcess } from 'node:child_process'
+import { app } from 'electron'
+import { getVoiceCleanupAudioFilter, type VoiceCleanupPreset } from '../../lib/voice-cleanup'
 import type {
   McpAudioSilenceDetectionRequest,
   McpAudioSilenceDetectionResult,
@@ -11,10 +16,55 @@ import type {
 const WAVEFORM_SAMPLE_RATE = 1200
 const SAMPLES_PER_PEAK = 100
 const MAX_PEAKS = 36_000
+const previewTempRoots: string[] = []
+let activeVoiceCleanupProcess: ChildProcess | null = null
+
+app.once('before-quit', () => {
+  activeVoiceCleanupProcess?.kill()
+  const roots = previewTempRoots.splice(0)
+  void Promise.allSettled(roots.map((root) => fs.rm(root, { recursive: true, force: true })))
+})
 
 export type AudioWaveformResult = {
   peaks: number[]
   peaksPerSecond: number
+}
+
+export async function handleProcessVoiceCleanup(
+  _event: unknown,
+  input: { filePath?: string; preset?: string; reduceRumble?: boolean },
+): Promise<{ filePath: string }> {
+  const sourcePath = normalizeMediaPath(input?.filePath)
+  if (!sourcePath) throw new Error('Audio source path is required.')
+  const preset: VoiceCleanupPreset = input?.preset === 'light' || input?.preset === 'medium' ? input.preset : 'off'
+  const filter = getVoiceCleanupAudioFilter(preset, input?.reduceRumble === true)
+  if (!filter) return { filePath: sourcePath }
+  const outputDir = await fs.mkdtemp(path.join(os.tmpdir(), 'recordsaas-voice-preview-'))
+  const outputPath = path.join(outputDir, 'microphone-clean.flac')
+  try {
+    await new Promise<void>((resolve, reject) => {
+      activeVoiceCleanupProcess?.kill()
+      const process = spawn(getFFmpegPath(), [
+        '-nostdin', '-hide_banner', '-loglevel', 'error', '-y', '-i', sourcePath, '-af', filter, '-c:a', 'flac', outputPath,
+      ], { windowsHide: true })
+      activeVoiceCleanupProcess = process
+      let stderr = ''
+      process.stderr.on('data', (chunk) => { stderr = (stderr + chunk.toString()).slice(-8000) })
+      process.once('error', reject)
+      process.once('close', (code) => {
+        if (activeVoiceCleanupProcess === process) activeVoiceCleanupProcess = null
+        if (code === 0) resolve()
+        else reject(new Error(stderr || 'Voice cleanup failed.'))
+      })
+    })
+  } catch (error) {
+    await fs.rm(outputDir, { recursive: true, force: true }).catch(() => undefined)
+    throw error
+  }
+  previewTempRoots.push(outputDir)
+  const oldest = previewTempRoots.length > 3 ? previewTempRoots.shift() : undefined
+  if (oldest) void fs.rm(oldest, { recursive: true, force: true }).catch(() => undefined)
+  return { filePath: outputPath }
 }
 
 export async function handleBuildAudioWaveform(

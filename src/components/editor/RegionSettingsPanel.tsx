@@ -14,9 +14,12 @@ import type {
   FloatingMonitorRegion,
   SwapParticipant,
   TemporalPropertiesRegion,
+  TextRegion,
+  FreezeFrameRegion,
 } from '../../types'
 import { cn } from '../../lib/utils'
 import { Button } from '../ui/button'
+import { Input } from '../ui/input'
 import {
   Camera,
   Scissors,
@@ -25,6 +28,8 @@ import {
   Trash,
   Search,
   PlayerTrackNext,
+  PlayerPause,
+  TextIcon,
   Refresh,
   Music,
   AdjustmentsHorizontal,
@@ -40,6 +45,7 @@ import {
 } from '@icons'
 import { FocusPointPicker } from './sidepanel/FocusPointPicker'
 import { AnimationSettings } from './sidepanel/AnimationSettings'
+import { TextAppearanceSettings } from './sidepanel/TextAppearanceSettings'
 import { Slider } from '../ui/slider'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select'
 import { BLUR_REGION, DEFAULTS } from '../../lib/constants'
@@ -131,6 +137,79 @@ function ZoomSettings({ region }: { region: ZoomRegion }) {
           <span>Delete Region</span>
         </Button>
       </div>
+    </div>
+  )
+}
+
+function RegionSecondsInput({
+  label, value, onChange,
+}: {
+  label: string
+  value: number
+  onChange: (seconds: number) => void
+}) {
+  return (
+    <Input
+      key={value}
+      label={label}
+      className="h-9"
+      type="number"
+      min={0}
+      step={0.01}
+      suffix="s"
+      defaultValue={Number(value.toFixed(2))}
+      onBlur={(event) => {
+        const seconds = event.currentTarget.valueAsNumber
+        if (Number.isFinite(seconds)) onChange(seconds)
+      }}
+      onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.blur() }}
+    />
+  )
+}
+
+function TextSettings({ region }: { region: TextRegion }) {
+  const { updateRegion, deleteRegion } = useEditorStore.getState()
+  return (
+    <div className="space-y-4">
+      <div role="group" aria-label="Text type" className="grid grid-cols-2 gap-1 rounded-md border border-border bg-muted/40 p-1">
+        {(['text', 'callout'] as const).map((style) => (
+          <Button key={style} variant={region.style === style ? 'default' : 'ghost'} size="sm"
+            aria-pressed={region.style === style} onClick={() => updateRegion(region.id, { style })}>
+            {style === 'text' ? 'Text' : 'Callout'}
+          </Button>
+        ))}
+      </div>
+      <label className="block space-y-2 text-sm font-medium">
+        <span>Text</span>
+        <textarea
+          className="block min-h-16 w-full resize-y rounded-md border border-border bg-background/50 px-3 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          rows={2}
+          maxLength={2000}
+          value={region.text}
+          onChange={(event) => updateRegion(region.id, { text: event.target.value })}
+        />
+      </label>
+      <div className="grid grid-cols-2 gap-3">
+        <RegionSecondsInput label="Start" value={region.startTime} onChange={(startTime) => updateRegion(region.id, { startTime })} />
+        <RegionSecondsInput label="Duration" value={region.duration} onChange={(duration) => updateRegion(region.id, { duration })} />
+      </div>
+      <TextAppearanceSettings region={region} />
+      <Button variant="outline" size="sm" className="w-full" onClick={() => deleteRegion(region.id)}>Delete region</Button>
+    </div>
+  )
+}
+
+function FreezeFrameSettings({ region }: { region: FreezeFrameRegion }) {
+  const { updateRegion, deleteRegion } = useEditorStore.getState()
+  return (
+    <div className="space-y-4">
+      <Input label="Target" className="h-9" value="Main screen" readOnly />
+      <div className="grid grid-cols-2 gap-3">
+        <RegionSecondsInput label="Frame" value={region.frameTime} onChange={(frameTime) => updateRegion(region.id, { frameTime })} />
+        <RegionSecondsInput label="Duration" value={region.duration} onChange={(duration) => updateRegion(region.id, { duration })} />
+      </div>
+      <p className="text-sm text-muted-foreground">The screen holds this frame. Webcam and narration continue.</p>
+      <Button variant="outline" size="sm" className="w-full" onClick={() => deleteRegion(region.id)}>Delete region</Button>
     </div>
   )
 }
@@ -1131,7 +1210,9 @@ export function RegionSettingsPanel({ region }: RegionSettingsPanelProps) {
   const isTemporalProperties = region.type === 'temporal-properties'
   const isTemporalWebcam = isTemporalProperties && region.target === 'webcam'
   const RegionIcon =
-    region.type === 'zoom'
+    region.type === 'text' ? TextIcon
+    : region.type === 'freeze-frame' ? PlayerPause
+    : region.type === 'zoom'
       ? Camera
       : region.type === 'cut'
         ? Scissors
@@ -1149,7 +1230,8 @@ export function RegionSettingsPanel({ region }: RegionSettingsPanelProps) {
                     ? Video
                     : Search
   const regionColor =
-    region.type === 'zoom'
+    region.type === 'text' || region.type === 'freeze-frame' ? 'text-primary'
+    : region.type === 'zoom'
       ? 'text-primary'
       : region.type === 'cut'
         ? 'text-destructive'
@@ -1167,7 +1249,8 @@ export function RegionSettingsPanel({ region }: RegionSettingsPanelProps) {
                     ? 'text-violet-500'
                     : 'text-amber-500'
   const regionBg =
-    region.type === 'zoom'
+    region.type === 'text' || region.type === 'freeze-frame' ? 'bg-primary/10'
+    : region.type === 'zoom'
       ? 'bg-primary/10'
       : region.type === 'cut'
         ? 'bg-destructive/10'
@@ -1211,12 +1294,16 @@ export function RegionSettingsPanel({ region }: RegionSettingsPanelProps) {
                 ? isTemporalWebcam
                   ? 'Camera Settings'
                   : 'General Settings'
-                : `${region.type} Region`}
+                : region.type === 'freeze-frame' ? 'Freeze Frame Region' : `${region.type} Region`}
             </h2>
             <p className="text-sm text-muted-foreground">
               {region.type === 'zoom'
                 ? 'Zoom and pan controls'
-                : region.type === 'cut'
+                : region.type === 'text'
+                  ? 'Edit the on-screen text and style'
+                  : region.type === 'freeze-frame'
+                    ? 'Hold the screen recording for a moment'
+                    : region.type === 'cut'
                   ? 'Cut segment settings'
                   : region.type === 'speed'
                     ? 'Playback speed controls'
@@ -1266,6 +1353,8 @@ export function RegionSettingsPanel({ region }: RegionSettingsPanelProps) {
         {region.type === 'change-sound' && <ChangeSoundSettings region={region} />}
 
         {region.type === 'floating-monitor' && <FloatingMonitorSettings region={region} />}
+        {region.type === 'text' && <TextSettings region={region} />}
+        {region.type === 'freeze-frame' && <FreezeFrameSettings region={region} />}
 
         {/* Cut Region Info */}
         {region.type === 'cut' && (

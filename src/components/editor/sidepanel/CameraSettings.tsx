@@ -35,6 +35,7 @@ import { Collapse } from '../../ui/collapse'
 import { TransformPointBottomLeftIcon } from '../../ui/icons'
 import { Slider } from '../../ui/slider'
 import { Switch } from '../../ui/switch'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../../ui/select'
 import { ControlGroup } from './ControlGroup'
 import { WebcamCropEditor } from '../preview/WebcamCropEditor'
 
@@ -177,6 +178,7 @@ const shapeOptions = [
 ]
 
 export interface CameraSettingsControlsProps {
+  showBackgroundRemoval?: boolean
   webcamVideoUrl: string
   currentTime: number
   captureSourceOffsetsMs: CaptureSourceOffsetsMs
@@ -192,6 +194,7 @@ export interface CameraSettingsControlsProps {
 }
 
 export function CameraSettingsControls({
+  showBackgroundRemoval = false,
   webcamVideoUrl,
   currentTime,
   captureSourceOffsetsMs,
@@ -205,6 +208,8 @@ export function CameraSettingsControls({
   setWebcamPosition,
   updateWebcamStyle,
 }: CameraSettingsControlsProps) {
+  const cameraCompareMode = useEditorStore((state) => state.cameraCompareMode)
+  const setCameraCompareMode = useEditorStore((state) => state.setCameraCompareMode)
   const aspectRatio = useEditorStore((state) => state.aspectRatio)
   const isOverlayLayout = webcamLayout.mode === 'overlay'
   const isVerticalLayout = webcamLayout.mode === 'vertical'
@@ -295,6 +300,101 @@ export function CameraSettingsControls({
           />
         </div>
       </ControlGroup>
+
+      {showBackgroundRemoval && <Collapse
+        title="Webcam background"
+        description="Remove the background from the recorded camera"
+        icon={<DeviceComputerCamera className="h-4 w-4 text-primary" />}
+        defaultOpen={false}
+        onReset={() =>
+          updateWebcamStyle({
+            backgroundRemovalMode: 'off',
+            chromaKeyColor: '#00ff00',
+            chromaKeyTolerance: 0.22,
+            chromaKeySoftness: 0.08,
+          })
+        }
+      >
+        <div className="space-y-4">
+          <div className="space-y-2">
+            <div className="text-sm font-medium text-sidebar-foreground">Removal mode</div>
+            <Select value={webcamStyles.backgroundRemovalMode ?? 'off'} onValueChange={(mode) => {
+              updateWebcamStyle({ backgroundRemovalMode: mode as WebcamStyles['backgroundRemovalMode'] })
+              setCameraCompareMode('processed')
+            }}>
+              <SelectTrigger aria-label="Webcam removal mode" className="h-9 bg-background"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="off">Off</SelectItem>
+                <SelectItem value="chroma-key">Chroma key</SelectItem>
+                <SelectItem value="person">Person (local)</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="space-y-2" data-camera-compare="true">
+            <div className="text-sm font-medium text-sidebar-foreground">Compare</div>
+            <div className="grid grid-cols-2 gap-1 rounded-md border border-border bg-muted/40 p-1">
+              {(['original', 'processed'] as const).map((mode) => (
+                <Button
+                  key={mode}
+                  type="button"
+                  variant={cameraCompareMode === mode ? 'default' : 'ghost'}
+                  size="sm"
+                  aria-pressed={cameraCompareMode === mode}
+                  data-camera-compare-mode={mode}
+                  onClick={() => setCameraCompareMode(mode)}
+                >
+                  {mode === 'processed' ? 'Processed' : 'Original'}
+                </Button>
+              ))}
+            </div>
+          </div>
+          {webcamStyles.backgroundRemovalMode === 'chroma-key' && (
+            <>
+              <ColorPicker
+                label="Key color"
+                value={webcamStyles.chromaKeyColor || '#00ff00'}
+                onChange={(value) => updateWebcamStyle({ chromaKeyColor: value })}
+              />
+              <div className="space-y-2">
+                <div className="flex items-center justify-between text-sm">
+                  <span className="text-muted-foreground">Tolerance</span>
+                  <span className="font-medium text-primary">{Math.round((webcamStyles.chromaKeyTolerance ?? 0.22) * 100)}%</span>
+                </div>
+                <Slider
+                  aria-label="Chroma key tolerance"
+                  min={0.01}
+                  max={0.8}
+                  step={0.01}
+                  value={webcamStyles.chromaKeyTolerance ?? 0.22}
+                  onChange={(value) => updateWebcamStyle({ chromaKeyTolerance: value })}
+                />
+              </div>
+              <div className="space-y-2">
+                <div className="flex items-center justify-between text-sm">
+                  <span className="text-muted-foreground">Edge softness</span>
+                  <span className="font-medium text-primary">{Math.round((webcamStyles.chromaKeySoftness ?? 0.08) * 100)}%</span>
+                </div>
+                <Slider
+                  aria-label="Chroma key edge softness"
+                  min={0.01}
+                  max={0.5}
+                  step={0.01}
+                  value={webcamStyles.chromaKeySoftness ?? 0.08}
+                  onChange={(value) => updateWebcamStyle({ chromaKeySoftness: value })}
+                />
+              </div>
+              <p className="text-xs text-muted-foreground">
+                Funciona melhor com fundo verde, azul ou outra cor uniforme. A máscara é aplicada localmente na prévia e na exportação.
+              </p>
+            </>
+          )}
+          {webcamStyles.backgroundRemovalMode === 'person' && (
+            <p className="text-xs text-muted-foreground">
+              Segmentação local MediaPipe. O processamento acontece no dispositivo e pode aquecer a prévia em máquinas mais lentas.
+            </p>
+          )}
+        </div>
+      </Collapse>}
 
       <Collapse
         title="Layout"
@@ -707,7 +807,7 @@ export function CameraSettings() {
               offsetMs={store.webcamSyncOffsetMs}
               onChange={store.setWebcamSyncOffsetMs}
             />
-            <CameraSettingsControls {...store} webcamVideoUrl={store.webcamVideoUrl} />
+            <CameraSettingsControls {...store} webcamVideoUrl={store.webcamVideoUrl} showBackgroundRemoval />
           </div>
         </div>
       )}

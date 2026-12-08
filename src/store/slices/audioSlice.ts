@@ -4,6 +4,10 @@ import { DEFAULTS } from '../../lib/constants'
 export const initialAudioState: AudioState = {
   volume: DEFAULTS.AUDIO.VOLUME.defaultValue,
   isMuted: DEFAULTS.AUDIO.MUTED.defaultValue,
+  voiceCleanupPreset: 'off',
+  voiceCleanupRumbleReduction: false,
+  voiceCleanupPreview: 'processed',
+  voiceCleanupPreviewStatus: 'idle',
 }
 
 export const createAudioSlice: Slice<AudioState, AudioActions> = (set, get) => ({
@@ -30,4 +34,18 @@ export const createAudioSlice: Slice<AudioState, AudioActions> = (set, get) => (
       state.isMuted = isMuted
     })
   },
+  setVoiceCleanupPreset: (preset) => {
+    if (get().assetTimelineEditing) return
+    set((state) => {
+      state.voiceCleanupPreset = preset
+    })
+  },
+  setVoiceCleanupRumbleReduction: (enabled) => {
+    if (get().assetTimelineEditing) return
+    set((state) => {
+      state.voiceCleanupRumbleReduction = enabled
+    })
+  },
+  setVoiceCleanupPreview: (mode) => set((state) => { state.voiceCleanupPreview = mode }),
+  setVoiceCleanupPreviewStatus: (status) => set((state) => { state.voiceCleanupPreviewStatus = status }),
 })

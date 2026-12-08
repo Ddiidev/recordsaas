@@ -78,7 +78,7 @@ export function setExportProgressCollapsed(_event: IpcMainEvent, payload: { coll
 
   const collapsed = Boolean(payload?.collapsed)
   const expandedWidth = 220
-  const collapsedWidth = 24
+  const collapsedWidth = 52
   const widgetHeight = 42
   const edgeMargin = collapsed ? 0 : 12
 

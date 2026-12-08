@@ -42,6 +42,8 @@ const getRegions = (state: EditorState): TimelineRegion[] => [
   ...Object.values(state.mediaAudioRegions),
   ...Object.values(state.changeSoundRegions),
   ...Object.values(state.floatingMonitorRegions),
+  ...Object.values(state.textRegions),
+  ...Object.values(state.freezeFrameRegions),
 ]
 
 const getRegion = (state: EditorState, id: string): TimelineRegion | undefined =>
@@ -135,6 +137,7 @@ const requireContext = (state: EditorState, operation: string, contextId?: strin
       'camera.position',
       'camera.style',
       'audio.microphone',
+      'audio.voiceCleanup',
       'audio.system',
       'audio.offset',
       'monitor.remove',
@@ -187,6 +190,10 @@ const getRegionCollection = (state: EditorState, type: TimelineRegion['type']): 
       return state.changeSoundRegions
     case 'floating-monitor':
       return state.floatingMonitorRegions
+    case 'text':
+      return state.textRegions
+    case 'freeze-frame':
+      return state.freezeFrameRegions
   }
 }
 
@@ -206,7 +213,7 @@ const createRegion = async (args: Record<string, unknown>) => {
       | undefined
     validatePortraitWebcamLayout(stateBefore.aspectRatio, webcam?.layout?.mode, webcam?.position?.pos)
   }
-  if (['change-sound', 'temporal-properties'].includes(regionType) && stateBefore.assetTimelineEditing) {
+  if (['change-sound', 'temporal-properties', 'freeze-frame'].includes(regionType) && stateBefore.assetTimelineEditing) {
     throw new Error(`${regionType} regions are only supported in the main project timeline.`)
   }
 
@@ -243,6 +250,8 @@ const createRegion = async (args: Record<string, unknown>) => {
       blur: 'addBlurRegion',
       swap: 'addSwapRegion',
       'temporal-properties': 'addTemporalPropertiesRegion',
+      text: 'addTextRegion',
+      'freeze-frame': 'addFreezeFrameRegion',
     }
     const action = actionByType[regionType]
     if (!action) throw new Error(`Unsupported region type "${regionType}".`)
@@ -271,6 +280,17 @@ const createRegion = async (args: Record<string, unknown>) => {
   const result = getRegion(useEditorStore.getState() as EditorState, id)
   if (!result) throw new Error(`${regionType} region "${id}" disappeared after creation.`)
   return { id, region: result, contextId: getContextId(useEditorStore.getState()) }
+}
+
+const seekEditorPreview = async (time: number) => {
+  await callAction('setCurrentTime', time)
+  const state = useEditorStore.getState()
+  const video = document.querySelector<HTMLVideoElement>('#mcp-preview-source')
+  if (video && !state.takeModeEnabled && video.readyState >= HTMLMediaElement.HAVE_METADATA) {
+    const offset = state.captureSourceOffsetsMs?.screen ?? 0
+    video.currentTime = time + Math.max(0, offset) / 1000
+  }
+  return video
 }
 
 const waitForPreviewPaint = async (video: HTMLVideoElement | null) => {
@@ -309,6 +329,11 @@ const capturePreview = async (input: unknown) => {
   if (parsed.contextId && parsed.contextId !== currentContext) {
     throw new Error(`Context mismatch: active timeline is "${currentContext}".`)
   }
+  if (before.isWebcamVisible && before.webcamVideoUrl && before.cameraCompareMode === 'processed' &&
+      before.webcamStyles.backgroundRemovalMode === 'person') {
+    const { preparePersonSegmentation } = await import('../webcam-segmentation')
+    await preparePersonSegmentation()
+  }
   const requestedTime = Math.max(0, Math.min(Math.max(0, before.duration - 1 / 30), parsed.time ?? before.currentTime))
   const segments = buildTimelineSegments(before.duration, before.cutRegions, before.speedRegions, before.timelineLanes)
   let effectiveTime = requestedTime
@@ -323,11 +348,17 @@ const capturePreview = async (input: unknown) => {
 
   if (before.isPlaying) await callAction('setPlaying', false)
   try {
-    await callAction('setCurrentTime', Math.max(0, effectiveTime))
+    const video = await seekEditorPreview(Math.max(0, effectiveTime))
     const canvas = document.querySelector<HTMLCanvasElement>('canvas[data-mcp-preview="true"]')
     if (!canvas) throw new Error('The rendered preview canvas is not available. Open a project in the editor first.')
-    const video = document.querySelector<HTMLVideoElement>('#mcp-preview-source')
     await waitForPreviewPaint(video)
+    const deadline = performance.now() + 8_000
+    while (canvas.dataset.freezeFrameStatus === 'pending' && performance.now() < deadline) {
+      await new Promise<void>((resolve) => window.setTimeout(resolve, 25))
+    }
+    if (canvas.dataset.freezeFrameStatus === 'pending' || canvas.dataset.freezeFrameStatus === 'failed') {
+      throw new Error('Could not prepare the frozen frame for the editor preview.')
+    }
     let dataUrl: string
     try {
       dataUrl = canvas.toDataURL('image/png')
@@ -392,7 +423,7 @@ const executeOperation = async (
       return { ...result, contextId: getContextId(get()) }
     }
     case 'playback.seek': {
-      await callAction('setCurrentTime', Math.min(Number(args.time), get().duration))
+      await seekEditorPreview(Math.min(Number(args.time), get().duration))
       return { currentTime: get().currentTime, contextId: getContextId(get()) }
     }
     case 'playback.play':
@@ -527,6 +558,8 @@ const executeOperation = async (
         'media-audio': 'splitMediaAudioRegion',
         'change-sound': 'splitChangeSoundRegion',
         'floating-monitor': 'splitFloatingMonitorRegion',
+        text: 'splitTextOrFreezeRegion',
+        'freeze-frame': 'splitTextOrFreezeRegion',
       }
       const action = splitter[existing.type]
       if (!action) throw new Error(`Splitting region type "${existing.type}" is unsupported.`)
@@ -745,6 +778,9 @@ const executeOperation = async (
     }
     case 'camera.style':
       await callAction('updateWebcamStyle', args.styles)
+      if (Object.prototype.hasOwnProperty.call(args.styles, 'backgroundRemovalMode')) {
+        await callAction('setCameraCompareMode', 'processed')
+      }
       return { styles: get().webcamStyles, contextId: getContextId(get()) }
     case 'cursor.configure': {
       const supported = get().platform === 'win32' || get().platform === 'darwin'
@@ -778,6 +814,14 @@ const executeOperation = async (
       if (typeof args.volume === 'number') await callAction('setVolume', args.volume)
       if (typeof args.muted === 'boolean') await callAction('setIsMuted', args.muted)
       return { volume: get().volume, muted: get().isMuted, contextId: getContextId(get()) }
+    case 'audio.voiceCleanup':
+      await callAction('setVoiceCleanupPreset', args.preset)
+      await callAction('setVoiceCleanupRumbleReduction', args.reduceRumble)
+      return {
+        preset: get().voiceCleanupPreset,
+        reduceRumble: get().voiceCleanupRumbleReduction,
+        contextId: getContextId(get()),
+      }
     case 'audio.system':
       await callAction('updateSystemAudioSettings', {
         ...(typeof args.volume === 'number' ? { volume: args.volume } : {}),

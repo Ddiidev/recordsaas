@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useCallback } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, useCallback } from 'react'
 import { clearEditorHistory, useEditorStore } from '../store/editorStore'
 import { Preview } from '../components/editor/Preview'
 import { SidePanel } from '../components/editor/SidePanel'
@@ -60,6 +60,8 @@ const createCanonicalProjectSaveState = (storeState: any) => {
     swapRegions: storeState.swapRegions,
     temporalPropertiesRegions: storeState.temporalPropertiesRegions,
     floatingMonitorRegions: storeState.floatingMonitorRegions,
+    textRegions: storeState.textRegions,
+    freezeFrameRegions: {},
     mediaAudioClip: storeState.mediaAudioClip,
     mediaAudioRegions: storeState.mediaAudioRegions,
     blurDefaults: editing.blurDefaults,
@@ -174,6 +176,16 @@ export function EditorPage() {
     resetSavedEdits, rememberSavedEdits, cancelPendingLeave,
   } = useProjectLeave()
   const isImportedProject = !!originalProjectPath
+  const hasBlockingDialog = isSettingsModalOpen || isPresetModalOpen || isExportModalOpen ||
+    isProjectNamePopupOpen || isExportingProject || Boolean(leaveAction)
+  const blocksPlayback = hasBlockingDialog || isExporting
+
+  useLayoutEffect(() => {
+    useEditorStore.getState().setPlaybackBlocked('dialog', hasBlockingDialog)
+  }, [hasBlockingDialog])
+
+  useLayoutEffect(() => () => useEditorStore.getState().setPlaybackBlocked('dialog', false), [])
+
   useEffect(() => {
     if (!isProjectNamePopupOpen) return
 
@@ -247,6 +259,9 @@ export function EditorPage() {
         const stateToSave = { ...canonicalState } as any
         delete stateToSave.cursorBitmapsToRender
         delete stateToSave.assetTimelineEditing
+        delete stateToSave.cameraCompareMode
+        delete stateToSave.voiceCleanupPreview
+        delete stateToSave.voiceCleanupPreviewStatus
         stateToSave.events = storeState.metadata
         delete stateToSave.metadata
 
@@ -440,6 +455,8 @@ export function EditorPage() {
       state.splitMediaAudioRegion(selectedId, time)
     } else if (state.changeSoundRegions[selectedId]) {
       state.splitChangeSoundRegion(selectedId, time)
+    } else if (state.textRegions[selectedId] || state.freezeFrameRegions[selectedId]) {
+      state.splitTextOrFreezeRegion(selectedId, time)
     }
   }, [])
 
@@ -474,7 +491,7 @@ export function EditorPage() {
   )
 
   useKeyboardShortcuts(
-    isSettingsModalOpen || isPresetModalOpen || isExportModalOpen || isProjectNamePopupOpen || leaveAction ? {} : {
+    blocksPlayback ? {} : {
       'ctrl+s': handleExportProjectButtonClick,
       delete: handleDeleteSelectedRegion,
       backspace: handleDeleteSelectedRegion,
@@ -842,11 +859,12 @@ export function EditorPage() {
                 isPreviewFullScreen && 'fixed inset-0 z-50 bg-black p-0',
               )}
             >
-              <Preview videoRef={videoRef} onSeekFrame={handleSeekFrame} isTimelineScrubbing={isTimelineScrubbing} />
+              <Preview videoRef={videoRef} onSeekFrame={handleSeekFrame} isTimelineScrubbing={isTimelineScrubbing}
+                suspendRendering={isExporting} />
             </div>
             <div className={cn('flex-shrink-0', isPreviewFullScreen && 'hidden')}>
               <PreviewControls onSplit={handleSplitAtPlayhead}
-                shortcutsEnabled={!isSettingsModalOpen && !isPresetModalOpen && !isExportModalOpen && !isProjectNamePopupOpen && !leaveAction} />
+                shortcutsEnabled={!blocksPlayback} />
             </div>
             <div
               className={cn(

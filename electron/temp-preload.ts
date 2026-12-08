@@ -21,6 +21,7 @@ const VALID_SEND_CHANNELS = new Set<string>([
   'selection:complete',
   'selection:cancel',
   'window:minimize',
+  'window:close',
   'export-progress:set-collapsed',
 ])
 

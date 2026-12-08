@@ -5,11 +5,13 @@ const PLAYBACK_STORE_SYNC_INTERVAL_MS = 200
 
 export const initialPlaybackState: PlaybackState = {
   isPlaying: false,
+  isPlaybackBlocked: false,
   currentTime: 0,
 }
 
 export const createPlaybackSlice: Slice<PlaybackState, PlaybackActions> = (set, get) => {
   let lastThrottledSyncAt = 0
+  const playbackBlocks = new Set<Parameters<PlaybackActions['setPlaybackBlocked']>[0]>()
 
   const applyCurrentTime = (time: number, computeActiveRegions: boolean) => {
     set((state) => {
@@ -55,19 +57,23 @@ export const createPlaybackSlice: Slice<PlaybackState, PlaybackActions> = (set, 
 
       applyCurrentTime(time, false)
     },
-    togglePlay: () => {
-      const nextPlaying = !get().isPlaying
-      if (!nextPlaying) lastThrottledSyncAt = 0
-
-      set((state) => {
-        state.isPlaying = nextPlaying
-      })
-    },
+    togglePlay: () => get().setPlaying(!get().isPlaying),
     setPlaying: (isPlaying) => {
+      if (isPlaying && get().isPlaybackBlocked) return
       if (!isPlaying) lastThrottledSyncAt = 0
 
       set((state) => {
         state.isPlaying = isPlaying
+      })
+    },
+    setPlaybackBlocked: (reason, blocked) => {
+      if (blocked) playbackBlocks.add(reason)
+      else playbackBlocks.delete(reason)
+      const isPlaybackBlocked = playbackBlocks.size > 0
+      if (isPlaybackBlocked) lastThrottledSyncAt = 0
+      set((state) => {
+        state.isPlaybackBlocked = isPlaybackBlocked
+        if (isPlaybackBlocked) state.isPlaying = false
       })
     },
     seekToPreviousFrame: () => {

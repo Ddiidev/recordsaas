@@ -7,6 +7,7 @@ type PreviewAudioGraph = {
 
 const previewAudioGraphs = new WeakMap<HTMLMediaElement, PreviewAudioGraph>()
 let previewAudioContext: AudioContext | null = null
+let previewAudioPlaybackBlocked = false
 let previewMasterLimiter: DynamicsCompressorNode | null = null
 const PREVIEW_AUDIO_PEAK_LIMIT_DB = -1.5
 const PREVIEW_AUDIO_PEAK_LIMIT = 10 ** (PREVIEW_AUDIO_PEAK_LIMIT_DB / 20)
@@ -71,7 +72,10 @@ export const setPreviewAudioVolume = (element: HTMLMediaElement, requestedGain: 
   }
 
   try {
-    if (!previewAudioContext) previewAudioContext = new AudioContext()
+    if (!previewAudioContext) {
+      previewAudioContext = new AudioContext()
+      if (previewAudioPlaybackBlocked) setPreviewAudioPlaybackBlocked(true)
+    }
     if (!graph) {
       const source = previewAudioContext.createMediaElementSource(element)
       const gainNode = previewAudioContext.createGain()
@@ -83,19 +87,24 @@ export const setPreviewAudioVolume = (element: HTMLMediaElement, requestedGain: 
     routePreviewAudioGraph(graph, previewAudioContext, limitPeaks)
     element.volume = 1
     graph.gainNode.gain.setValueAtTime(gain, previewAudioContext.currentTime)
-    if (previewAudioContext.state === 'suspended') {
-      void previewAudioContext.resume().catch((error: unknown) => {
-        console.warn('[Preview] Failed to resume amplified audio context:', error)
-      })
-    }
+    if (!element.paused) resumePreviewAudioContextFor(element)
   } catch (error) {
     element.volume = Math.min(1, gain)
     console.warn('[Preview] Failed to initialize amplified audio:', error)
   }
 }
 
+export const setPreviewAudioPlaybackBlocked = (blocked: boolean) => {
+  previewAudioPlaybackBlocked = blocked
+  if (!blocked || !previewAudioContext || previewAudioContext.state === 'closed') return
+
+  void previewAudioContext.suspend().catch((error: unknown) => {
+    console.warn('[Preview] Failed to suspend amplified audio context:', error)
+  })
+}
+
 export const resumePreviewAudioContextFor = (element: HTMLMediaElement) => {
-  if (!previewAudioGraphs.has(element) || previewAudioContext?.state !== 'suspended') return
+  if (previewAudioPlaybackBlocked || !previewAudioGraphs.has(element) || previewAudioContext?.state !== 'suspended') return
 
   void previewAudioContext.resume().catch((error: unknown) => {
     console.warn('[Preview] Failed to resume amplified audio context before playback:', error)

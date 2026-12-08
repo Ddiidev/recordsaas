@@ -78,6 +78,10 @@ export function registerIpcHandlers() {
   ipcMain.handle('dialog:showOpenDialog', desktopHandlers.showOpenDialog)
   ipcMain.handle('video:get-frame', desktopHandlers.getVideoFrame)
   ipcMain.handle('audio:build-waveform', audioWaveformHandlers.handleBuildAudioWaveform)
+  ipcMain.handle('audio:process-voice-cleanup', (event, input) => {
+    if (event.sender !== appState.editorWin?.webContents) throw new Error('Voice cleanup requires the active editor window.')
+    return audioWaveformHandlers.handleProcessVoiceCleanup(event, input)
+  })
 
   ipcMain.handle('desktop:get-cursor-themes', desktopHandlers.getCursorThemes)
   ipcMain.handle('desktop:load-cursor-theme', desktopHandlers.loadCursorTheme)

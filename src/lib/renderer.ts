@@ -9,6 +9,8 @@ import {
 } from './timeline-lanes'
 import { getWebcamAspectRatio, getWebcamRadius } from './webcam'
 import { getSwapSlideStartConfig, resolveSwapRenderPlan, sameSwapParticipant } from './swap'
+import { drawTimelineText } from './timeline-text'
+import { getPersonMask } from './webcam-segmentation'
 import {
   applyTemporalTransitionToRect,
   getTemporalPropertiesProgress,
@@ -785,6 +787,7 @@ export const drawScene = (
   monitorAncestry: ReadonlySet<string> = new Set(),
   monitorSourcePath = 'main',
   previewRenderScale = 1,
+  cursorTime = currentTime,
 ): void => {
   if (!state.videoDimensions.width || !state.videoDimensions.height) return
 
@@ -937,7 +940,7 @@ export const drawScene = (
 
     sCtx.drawImage(videoElement, 0, 0, frameContentWidth, frameContentHeight)
 
-    const lastEventIndex = findLastMetadataIndex(state.metadata, currentTime)
+    const lastEventIndex = findLastMetadataIndex(state.metadata, cursorTime)
     let mostRecentClick = undefined
     const recentRippleClicks = []
     const maxClickEffectDuration = Math.max(
@@ -947,9 +950,9 @@ export const drawScene = (
     if (state.recordingGeometry && lastEventIndex > -1 && maxClickEffectDuration > 0) {
       for (let i = lastEventIndex; i >= 0; i--) {
         const event = state.metadata[i]
-        const age = currentTime - event.timestamp
+        const age = cursorTime - event.timestamp
         if (age >= maxClickEffectDuration) break
-        if (event.type !== 'click' || !event.pressed || currentTime < event.timestamp) continue
+        if (event.type !== 'click' || !event.pressed || cursorTime < event.timestamp) continue
         if (!mostRecentClick && state.cursorStyles.clickScaleEffect && age < state.cursorStyles.clickScaleDuration) {
           mostRecentClick = event
         }
@@ -962,7 +965,7 @@ export const drawScene = (
     if (state.cursorStyles.clickRippleEffect && state.recordingGeometry && recentRippleClicks.length > 0) {
       const { clickRippleDuration, clickRippleSize, clickRippleColor } = state.cursorStyles
       for (const click of recentRippleClicks) {
-        const progress = (currentTime - click.timestamp) / clickRippleDuration
+        const progress = (cursorTime - click.timestamp) / clickRippleDuration
         const easedProgress = EASING_MAP.Balanced(progress)
         const currentRadius = easedProgress * clickRippleSize
         const currentOpacity = 1 - easedProgress
@@ -983,7 +986,7 @@ export const drawScene = (
 
     if (state.cursorStyles.showCursor && lastEventIndex > -1 && state.recordingGeometry) {
       const event = state.metadata[lastEventIndex]
-      if (event && currentTime - event.timestamp < 0.1) {
+      if (event && cursorTime - event.timestamp < 0.1) {
         let cursorData = event.cursorImageKey ? state.cursorBitmapsToRender.get(event.cursorImageKey) : undefined
         if (!cursorData) {
           if (state.platform === 'win32') {
@@ -1006,7 +1009,7 @@ export const drawScene = (
           if (state.cursorStyles.clickScaleEffect) {
             const { clickScaleDuration, clickScaleAmount, clickScaleEasing } = state.cursorStyles
             if (mostRecentClick) {
-              const progress = (currentTime - mostRecentClick.timestamp) / clickScaleDuration
+              const progress = (cursorTime - mostRecentClick.timestamp) / clickScaleDuration
               const easingFn = EASING_MAP[clickScaleEasing as keyof typeof EASING_MAP] || EASING_MAP.Balanced
               cursorScale = 1 - (1 - clickScaleAmount) * Math.sin(easingFn(progress) * Math.PI)
             }
@@ -1197,6 +1200,16 @@ export const drawScene = (
   }
 
   const effectiveShowDesktopOverlay = false
+  const webcamBackgroundRemoval = state.webcamStyles.backgroundRemovalMode === 'chroma-key'
+    ? {
+        mode: 'chroma-key' as const,
+        color: state.webcamStyles.chromaKeyColor || '#00ff00',
+        tolerance: state.webcamStyles.chromaKeyTolerance ?? 0.22,
+        softness: state.webcamStyles.chromaKeySoftness ?? 0.08,
+      }
+    : state.webcamStyles.backgroundRemovalMode === 'person'
+      ? { mode: 'person' as const }
+    : null
 
   // --- 6. Draw Media Helper and Transitions ---
   const drawMediaToConfig = (
@@ -1215,8 +1228,9 @@ export const drawScene = (
     const mediaLayerWidth = Math.ceil(config.width)
     const mediaLayerHeight = Math.ceil(config.height)
     const sourceFrameKey = getSourceFrameKey(source)
+    const shouldApplyWebcamKey = source === webcamVideoElement && webcamBackgroundRemoval !== null
     const canUseMediaLayerCache =
-      sourceFrameKey !== null && globalAlpha === 1 && mediaLayerWidth > 0 && mediaLayerHeight > 0
+      !shouldApplyWebcamKey && sourceFrameKey !== null && globalAlpha === 1 && mediaLayerWidth > 0 && mediaLayerHeight > 0
     const mediaLayerCacheKey = canUseMediaLayerCache
       ? JSON.stringify({
           sourceFrameKey,
@@ -1236,7 +1250,7 @@ export const drawScene = (
       cacheWindow.__mediaLayerCacheCanvas,
     )
 
-    if (config.shadowBlur > 0) {
+    if (config.shadowBlur > 0 && !shouldApplyWebcamKey) {
       ctx.save()
       ctx.shadowColor = config.shadowColor
       ctx.shadowBlur = config.shadowBlur
@@ -1251,9 +1265,10 @@ export const drawScene = (
     if (hasCachedMediaLayer && cacheWindow.__mediaLayerCacheCanvas) {
       ctx.drawImage(cacheWindow.__mediaLayerCacheCanvas, config.x, config.y, config.width, config.height)
     } else {
-      const targetCtx = mediaLayerCacheKey
-        ? getOrCreateCanvas('media-layer', mediaLayerWidth, mediaLayerHeight)?.ctx
-        : null
+      const targetLayer = shouldApplyWebcamKey
+        ? getOrCreateInstanceRenderCanvas('composition', `${monitorSourcePath}/webcam-key`, mediaLayerWidth, mediaLayerHeight)
+        : mediaLayerCacheKey ? getOrCreateCanvas('media-layer', mediaLayerWidth, mediaLayerHeight) : null
+      const targetCtx = targetLayer?.ctx
       if (targetCtx) {
         targetCtx.clearRect(0, 0, mediaLayerWidth, mediaLayerHeight)
         targetCtx.save()
@@ -1308,10 +1323,54 @@ export const drawScene = (
 
       if (targetCtx) {
         targetCtx.drawImage(source, sx, sy, drawW, drawH, 0, 0, mediaLayerWidth, mediaLayerHeight)
+        if (shouldApplyWebcamKey && webcamBackgroundRemoval?.mode === 'person') {
+          const mask = getPersonMask(source, sourceFrameKey ?? String(currentTime), sW, sH)
+          if (mask) {
+            targetCtx.globalCompositeOperation = 'destination-in'
+            targetCtx.drawImage(
+              mask,
+              (sx / sW) * mask.width,
+              (sy / sH) * mask.height,
+              (drawW / sW) * mask.width,
+              (drawH / sH) * mask.height,
+              0,
+              0,
+              mediaLayerWidth,
+              mediaLayerHeight,
+            )
+            targetCtx.globalCompositeOperation = 'source-over'
+          }
+        } else if (shouldApplyWebcamKey && webcamBackgroundRemoval?.mode === 'chroma-key') {
+          const pixels = targetCtx.getImageData(0, 0, mediaLayerWidth, mediaLayerHeight)
+          const key = webcamBackgroundRemoval.color.replace('#', '')
+          const keyR = Number.parseInt(key.slice(0, 2), 16)
+          const keyG = Number.parseInt(key.slice(2, 4), 16)
+          const keyB = Number.parseInt(key.slice(4, 6), 16)
+          const tolerance = Math.max(0, Math.min(1, webcamBackgroundRemoval.tolerance))
+          const softness = Math.max(0.001, Math.min(1, webcamBackgroundRemoval.softness))
+          for (let index = 0; index < pixels.data.length; index += 4) {
+            const distance = Math.sqrt(
+              (pixels.data[index] - keyR) ** 2 +
+                (pixels.data[index + 1] - keyG) ** 2 +
+                (pixels.data[index + 2] - keyB) ** 2,
+            ) / 441.67
+            if (distance < tolerance) pixels.data[index + 3] = 0
+            else if (distance < tolerance + softness) {
+              pixels.data[index + 3] = Math.round((distance - tolerance) / softness * pixels.data[index + 3])
+            }
+          }
+          targetCtx.putImageData(pixels, 0, 0)
+        }
         targetCtx.restore()
         if (mediaLayerCacheKey) cacheWindow.__mediaLayerCacheKey = mediaLayerCacheKey
-        if (cacheWindow.__mediaLayerCacheCanvas) {
-          ctx.drawImage(cacheWindow.__mediaLayerCacheCanvas, config.x, config.y, config.width, config.height)
+        if (targetLayer) {
+          if (shouldApplyWebcamKey && config.shadowBlur > 0) {
+            ctx.shadowColor = config.shadowColor
+            ctx.shadowBlur = config.shadowBlur
+            ctx.shadowOffsetX = config.shadowOffsetX
+            ctx.shadowOffsetY = config.shadowOffsetY
+          }
+          ctx.drawImage(targetLayer.canvas, config.x, config.y, config.width, config.height)
         }
       } else {
         ctx.drawImage(source, sx, sy, drawW, drawH, config.x, config.y, config.width, config.height)
@@ -1319,7 +1378,7 @@ export const drawScene = (
       }
     }
 
-    if (config.borderWidth > 0) {
+    if (config.borderWidth > 0 && !shouldApplyWebcamKey) {
       ctx.save()
       ctx.strokeStyle = config.borderColor
       ctx.lineWidth = config.borderWidth * 2
@@ -1866,4 +1925,7 @@ export const drawScene = (
 
   // Draw layers sorted by zIndex
   draws.sort((a, b) => a.zIndex - b.zIndex).forEach((d) => d.draw())
+  if (monitorSourcePath !== 'main') {
+    drawTimelineText(ctx, state.textRegions, state.timelineLanes, currentTime, outputWidth, outputHeight)
+  }
 }

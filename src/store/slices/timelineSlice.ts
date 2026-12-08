@@ -12,6 +12,8 @@ import type {
   MediaAudioRegion,
   ChangeSoundRegion,
   FloatingMonitorRegion,
+  TextRegion,
+  FreezeFrameRegion,
   TimelineLane,
   TimelineRegion,
   Preset,
@@ -45,6 +47,8 @@ export const initialTimelineState: TimelineState = {
   mediaAudioRegions: {},
   changeSoundRegions: {},
   floatingMonitorRegions: {},
+  textRegions: {},
+  freezeFrameRegions: {},
   previewCutRegion: null,
   selectedRegionId: null,
   activeZoomRegionId: null,
@@ -130,6 +134,8 @@ const getAllRegions = (state: {
   mediaAudioRegions: Record<string, MediaAudioRegion>
   changeSoundRegions: Record<string, ChangeSoundRegion>
   floatingMonitorRegions: Record<string, FloatingMonitorRegion>
+  textRegions: Record<string, TextRegion>
+  freezeFrameRegions: Record<string, FreezeFrameRegion>
 }): TimelineRegion[] => [
   ...Object.values(state.zoomRegions),
   ...Object.values(state.cutRegions),
@@ -140,6 +146,8 @@ const getAllRegions = (state: {
   ...Object.values(state.mediaAudioRegions),
   ...Object.values(state.changeSoundRegions),
   ...Object.values(state.floatingMonitorRegions),
+  ...Object.values(state.textRegions),
+  ...Object.values(state.freezeFrameRegions),
 ]
 
 const nextContentRootRegionStart = (
@@ -176,6 +184,8 @@ const getRegionById = (
     mediaAudioRegions: Record<string, MediaAudioRegion>
     changeSoundRegions: Record<string, ChangeSoundRegion>
     floatingMonitorRegions: Record<string, FloatingMonitorRegion>
+    textRegions: Record<string, TextRegion>
+    freezeFrameRegions: Record<string, FreezeFrameRegion>
   },
   id: string,
 ): TimelineRegion | null =>
@@ -188,6 +198,8 @@ const getRegionById = (
   state.mediaAudioRegions[id] ||
   state.changeSoundRegions[id] ||
   state.floatingMonitorRegions[id] ||
+  state.textRegions[id] ||
+  state.freezeFrameRegions[id] ||
   null
 
 const duplicateTimelineRegion = <T extends TimelineRegion>(region: T, id: string): T => ({
@@ -196,6 +208,12 @@ const duplicateTimelineRegion = <T extends TimelineRegion>(region: T, id: string
   startTime: region.startTime + region.duration,
   zIndex: 0,
 })
+
+const getVisualRegionTiming = (timelineDuration: number, startTime: number, duration: number) => {
+  const minimum = Math.min(TIMELINE.MINIMUM_REGION_DURATION, timelineDuration)
+  const start = Math.max(0, Math.min(startTime, timelineDuration - minimum))
+  return { startTime: start, duration: Math.max(minimum, Math.min(duration, timelineDuration - start)) }
+}
 
 const monitorWouldCreateCycle = (
   monitors: Record<string, { timeline?: { floatingMonitorRegions: Record<string, FloatingMonitorRegion> } }>,
@@ -241,6 +259,8 @@ const ensureRegionLaneIds = (state: {
   mediaAudioRegions: Record<string, MediaAudioRegion>
   changeSoundRegions: Record<string, ChangeSoundRegion>
   floatingMonitorRegions: Record<string, FloatingMonitorRegion>
+  textRegions: Record<string, TextRegion>
+  freezeFrameRegions: Record<string, FreezeFrameRegion>
 }) => {
   const fallbackLaneId = getFallbackLaneId(state.timelineLanes)
   getAllRegions(state).forEach((region) => {
@@ -265,6 +285,8 @@ const recalculateZIndices = (state: {
   mediaAudioRegions: Record<string, MediaAudioRegion>
   changeSoundRegions: Record<string, ChangeSoundRegion>
   floatingMonitorRegions: Record<string, FloatingMonitorRegion>
+  textRegions: Record<string, TextRegion>
+  freezeFrameRegions: Record<string, FreezeFrameRegion>
 }) => {
   state.timelineLanes = normalizeTimelineLanes(state.timelineLanes)
   ensureRegionLaneIds(state)
@@ -296,6 +318,10 @@ const recalculateZIndices = (state: {
         state.changeSoundRegions[region.id].zIndex = newZIndex
       } else if (state.floatingMonitorRegions[region.id]) {
         state.floatingMonitorRegions[region.id].zIndex = newZIndex
+      } else if (state.textRegions[region.id]) {
+        state.textRegions[region.id].zIndex = newZIndex
+      } else if (state.freezeFrameRegions[region.id]) {
+        state.freezeFrameRegions[region.id].zIndex = newZIndex
       }
     })
   })
@@ -388,6 +414,31 @@ export const createTimelineSlice: Slice<TimelineState, TimelineActions> = (set, 
       region.laneId = laneId
       recalculateZIndices(state)
     })
+  },
+  addTextRegion: (params) => {
+    const state = get()
+    if (!state.duration) return
+    const timing = getVisualRegionTiming(state.duration, params?.startTime ?? state.currentTime, params?.duration ?? 4)
+    const id = `text-${crypto.randomUUID()}`
+    const region: TextRegion = {
+      ...params,
+      id, type: 'text', laneId: params?.laneId ?? getFallbackLaneId(state.timelineLanes), ...timing,
+      text: params?.text ?? 'Texto na tela', style: params?.style ?? 'text',
+      x: params?.x ?? 0.5, y: params?.y ?? 0.75, fontSize: params?.fontSize ?? 32,
+      color: params?.color ?? '#ffffff', backgroundColor: params?.backgroundColor ?? 'rgba(15, 23, 42, 0.82)', zIndex: 0,
+    }
+    set((draft) => { draft.textRegions[id] = region; draft.selectedRegionId = id; recalculateZIndices(draft) })
+  },
+  addFreezeFrameRegion: (params) => {
+    const state = get()
+    if (!state.duration || state.assetTimelineEditing) return
+    const timing = getVisualRegionTiming(state.duration, params?.startTime ?? state.currentTime, params?.duration ?? 3)
+    const id = `freeze-frame-${crypto.randomUUID()}`
+    const region: FreezeFrameRegion = {
+      id, type: 'freeze-frame', laneId: params?.laneId ?? getFallbackLaneId(state.timelineLanes), ...timing,
+      frameTime: Math.max(0, Math.min(params?.frameTime ?? timing.startTime, state.duration)), target: 'main-screen', zIndex: 0,
+    }
+    set((draft) => { draft.freezeFrameRegions[id] = region; draft.selectedRegionId = id; recalculateZIndices(draft) })
   },
   addZoomRegion: () => {
     const { metadata, currentTime, recordingGeometry, duration } = get()
@@ -1033,6 +1084,28 @@ export const createTimelineSlice: Slice<TimelineState, TimelineActions> = (set, 
       recalculateZIndices(state)
     })
   },
+  splitTextOrFreezeRegion: (regionId, splitTime) => {
+    const state = get()
+    const region = Object.prototype.hasOwnProperty.call(state.textRegions, regionId)
+      ? state.textRegions[regionId]
+      : state.freezeFrameRegions[regionId]
+    if (!region || state.timelineLanes.some((lane) => lane.id === region.laneId && lane.locked)) return
+    const leftDuration = splitTime - region.startTime
+    const rightDuration = region.duration - leftDuration
+    if (!Number.isFinite(splitTime) || Math.min(leftDuration, rightDuration) < TIMELINE.MINIMUM_REGION_DURATION) return
+    const id = crypto.randomUUID()
+    set((draft) => {
+      if (region.type === 'text') {
+        draft.textRegions[regionId].duration = leftDuration
+        draft.textRegions[id] = { ...region, id, startTime: splitTime, duration: rightDuration }
+      } else {
+        draft.freezeFrameRegions[regionId].duration = leftDuration
+        draft.freezeFrameRegions[id] = { ...region, id, startTime: splitTime, duration: rightDuration }
+      }
+      draft.selectedRegionId = id
+      recalculateZIndices(draft)
+    })
+  },
   duplicateRegion: (id) => {
     set((state) => {
       const source = getRegionById(state, id)
@@ -1066,6 +1139,12 @@ export const createTimelineSlice: Slice<TimelineState, TimelineActions> = (set, 
           break
         case 'floating-monitor':
           state.floatingMonitorRegions[duplicatedId] = duplicateTimelineRegion(source, duplicatedId)
+          break
+        case 'text':
+          state.textRegions[duplicatedId] = duplicateTimelineRegion(source, duplicatedId)
+          break
+        case 'freeze-frame':
+          state.freezeFrameRegions[duplicatedId] = duplicateTimelineRegion(source, duplicatedId)
           break
       }
 
@@ -1135,6 +1214,14 @@ export const createTimelineSlice: Slice<TimelineState, TimelineActions> = (set, 
               Math.max(TIMELINE.MINIMUM_REGION_DURATION, monitor.duration - region.sourceStart),
             )
           }
+        } else if (region.type === 'text') {
+          region.x = Math.max(0, Math.min(region.x, 1))
+          region.y = Math.max(0, Math.min(region.y, 1))
+          region.fontSize = Math.max(8, Math.min(region.fontSize, 160))
+          Object.assign(region, getVisualRegionTiming(state.duration, region.startTime, region.duration))
+        } else if (region.type === 'freeze-frame') {
+          region.frameTime = Math.max(0, Math.min(region.frameTime, get().duration))
+          Object.assign(region, getVisualRegionTiming(state.duration, region.startTime, region.duration))
         } else if (region.type === 'swap') {
           Object.assign(region, normalizeSwapVisibility(region))
           if (sameSwapParticipant(region.origin, region.target)) {
@@ -1203,6 +1290,8 @@ export const createTimelineSlice: Slice<TimelineState, TimelineActions> = (set, 
       delete state.mediaAudioRegions[id]
       delete state.changeSoundRegions[id]
       delete state.floatingMonitorRegions[id]
+      delete state.textRegions[id]
+      delete state.freezeFrameRegions[id]
       if (state.selectedRegionId === id) {
         state.selectedRegionId = null
       }

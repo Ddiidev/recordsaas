@@ -3,6 +3,10 @@ import type { EditorState, TimelineRegion } from '../../types'
 import { positionTakes } from '../takes'
 import { BLUR_REGION, DEFAULTS, SWAP_REGION, TIMELINE, ZOOM } from '../constants'
 import { EASING_MAP } from '../easing'
+import {
+  TEXT_APPEARANCE_DEFAULTS, TEXT_EFFECT_MAX, TEXT_EFFECT_MIN, TEXT_ENTRANCES, TEXT_EXITS,
+  TEXT_FONTS, TEXT_LOOPS, TEXT_OUTLINE_MAX, TEXT_RADIUS_MAX, TEXT_SIZE_MAX, TEXT_SIZE_MIN, TEXT_WEIGHTS,
+} from '../timeline-text-style'
 
 const nonNegative = z.number().finite().min(0)
 const positive = z.number().finite().positive()
@@ -56,6 +60,10 @@ const webcamStyles = z.strictObject({
   borderWidth: z.number().finite().min(1).max(20).optional(),
   borderColor: z.string().optional(),
   crop: crop.optional(),
+  backgroundRemovalMode: z.enum(['off', 'chroma-key', 'person']).optional(),
+  chromaKeyColor: z.string().optional(),
+  chromaKeyTolerance: z.number().finite().min(0).max(1).optional(),
+  chromaKeySoftness: z.number().finite().min(0).max(1).optional(),
 })
 
 const temporalWebcam = z.strictObject({
@@ -204,6 +212,45 @@ const regionPropertySchemas: Record<string, z.ZodType> = {
       shadowColor: z.string().optional(),
     })
     .strict(),
+  text: z
+    .strictObject({
+      startTime: nonNegative.optional(),
+      duration: positive.optional(),
+      laneId: id.optional(),
+      text: z.string().max(2000).optional(),
+      style: z.enum(['text', 'callout']).optional(),
+      x: unitFraction.optional(),
+      y: unitFraction.optional(),
+      fontSize: z.number().finite().min(TEXT_SIZE_MIN).max(TEXT_SIZE_MAX).optional(),
+      fontFamily: z.enum(Object.keys(TEXT_FONTS) as [keyof typeof TEXT_FONTS]).optional(),
+      fontWeight: z.enum(Object.keys(TEXT_WEIGHTS) as [keyof typeof TEXT_WEIGHTS]).optional(),
+      italic: z.boolean().optional(),
+      alignment: z.enum(['left', 'center', 'right']).optional(),
+      opacity: unitFraction.optional(),
+      outlineColor: z.string().optional(),
+      outlineWidth: nonNegative.max(TEXT_OUTLINE_MAX).optional(),
+      color: z.string().optional(),
+      backgroundColor: z.string().optional(),
+      backgroundOpacity: unitFraction.optional(),
+      cornerRadius: nonNegative.max(TEXT_RADIUS_MAX).optional(),
+      showLeader: z.boolean().optional(),
+      enterAnimation: z.enum(TEXT_ENTRANCES).optional(),
+      exitAnimation: z.enum(TEXT_EXITS).optional(),
+      loopAnimation: z.enum(TEXT_LOOPS).optional(),
+      enterDuration: z.number().min(TEXT_EFFECT_MIN).max(TEXT_EFFECT_MAX).optional(),
+      exitDuration: z.number().min(TEXT_EFFECT_MIN).max(TEXT_EFFECT_MAX).optional(),
+      loopDuration: z.number().min(TEXT_EFFECT_MIN).max(TEXT_EFFECT_MAX).optional(),
+    })
+    .strict(),
+  'freeze-frame': z
+    .strictObject({
+      startTime: nonNegative.optional(),
+      duration: positive.optional(),
+      laneId: id.optional(),
+      frameTime: nonNegative.optional(),
+      target: z.literal('main-screen').optional(),
+    })
+    .strict(),
 }
 
 const fieldMeaning: Record<string, string> = {
@@ -350,6 +397,22 @@ const regionCreationDefaults = {
     geometry: 'Copied from monitor asset.',
     crop: { top: 0, right: 0, bottom: 0, left: 0 },
   },
+  text: {
+    duration: 4,
+    text: 'Texto na tela',
+    style: 'text',
+    x: 0.5,
+    y: 0.75,
+    fontSize: 32,
+    color: '#ffffff',
+    backgroundColor: 'rgba(15, 23, 42, 0.82)',
+    ...TEXT_APPEARANCE_DEFAULTS,
+  },
+  'freeze-frame': {
+    duration: 2,
+    frameTime: 'Current timeline time at creation.',
+    target: 'main-screen',
+  },
 }
 
 const regionUpdateSchema = z.strictObject({ id, updates: z.record(z.string(), z.unknown()) })
@@ -401,6 +464,8 @@ const regionType = z.enum([
   'media-audio',
   'change-sound',
   'floating-monitor',
+  'text',
+  'freeze-frame',
 ])
 
 export const MCP_OPERATIONS: Record<string, Operation> = {
@@ -837,6 +902,16 @@ export const MCP_OPERATIONS: Record<string, Operation> = {
     schema: z.strictObject({ volume: nonNegative.max(1.5).optional(), muted: z.boolean().optional() }),
     example: { volume: 1.1, muted: false },
   },
+  'audio.voiceCleanup': {
+    topic: 'audio',
+    description: 'Apply an offline microphone cleanup preset and optional low-rumble reduction.',
+    schema: z.strictObject({
+      preset: z.enum(['off', 'light', 'medium']).default('off'),
+      reduceRumble: z.boolean().default(false),
+    }),
+    example: { preset: 'light', reduceRumble: true },
+    effects: 'Updates the microphone cleanup settings used by the preview and export. The original source remains available.',
+  },
   'audio.system': {
     topic: 'audio',
     description: 'Set computer-audio gain or mute independently of microphone.',
@@ -1176,6 +1251,8 @@ export function selectEditorState(state: EditorState, input: z.infer<typeof MCP_
     ...Object.entries(state.mediaAudioRegions),
     ...Object.entries(state.changeSoundRegions),
     ...Object.entries(state.floatingMonitorRegions),
+    ...Object.entries(state.textRegions),
+    ...Object.entries(state.freezeFrameRegions),
   ]) as Record<string, TimelineRegion>
   const source = (() => {
     switch (section) {
@@ -1263,7 +1340,12 @@ export function selectEditorState(state: EditorState, input: z.infer<typeof MCP_
         }
       case 'audio':
         return {
-          microphone: { volume: state.volume, muted: state.isMuted, offsetMs: state.recordingSyncOffsetMs },
+          microphone: {
+            volume: state.volume,
+            muted: state.isMuted,
+            offsetMs: state.recordingSyncOffsetMs,
+            cleanup: { preset: state.voiceCleanupPreset, reduceRumble: state.voiceCleanupRumbleReduction },
+          },
           systemAudio: {
             path: state.systemAudioPath,
             volume: state.systemAudioVolume,

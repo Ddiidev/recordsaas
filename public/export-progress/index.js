@@ -6,12 +6,13 @@ const progressFillEl = document.getElementById('progress-fill')
 const progressInlineTextEl = document.getElementById('progress-inline-text')
 const minimizeButtonEl = document.getElementById('minimize-btn')
 const collapseButtonEl = document.getElementById('collapse-btn')
+const closeButtonEl = document.getElementById('close-btn')
 const windowEl = document.querySelector('.window')
 const progressTrackEl = document.querySelector('.progress-track')
 
 /** @type {any} */
-const tempAPI = (window).tempAPI
-if (!tempAPI) {
+const progressApi = (window).tempAPI
+if (!progressApi) {
   console.error('[ExportProgress] window.tempAPI is missing. Progress IPC bridge is not available.')
 }
 
@@ -61,7 +62,7 @@ const setupTheme = async () => {
   let appearanceMode = 'system'
 
   try {
-    const rawModeFromSetting = await tempAPI.invoke('settings:get', 'appearance.mode')
+    const rawModeFromSetting = await progressApi.invoke('settings:get', 'appearance.mode')
     if (
       rawModeFromSetting === 'light' ||
       rawModeFromSetting === 'dark' ||
@@ -70,7 +71,7 @@ const setupTheme = async () => {
     ) {
       appearanceMode = rawModeFromSetting
     } else {
-      const appearanceObj = await tempAPI.invoke('settings:get', 'appearance')
+      const appearanceObj = await progressApi.invoke('settings:get', 'appearance')
       if (appearanceObj && typeof appearanceObj.mode === 'string') {
         appearanceMode = resolveThemeValue(appearanceObj.mode)
       }
@@ -133,10 +134,10 @@ const applyProgress = (progress, stage, source = 'unknown') => {
 }
 
 const readLatestProgress = async () => {
-  if (isFinished || !tempAPI?.invoke) return
+  if (isFinished || !progressApi?.invoke) return
   pollCount += 1
   try {
-    const payload = await tempAPI.invoke('export-progress:get-state')
+    const payload = await progressApi.invoke('export-progress:get-state')
     if (!payload) {
       if (pollCount === 1 || pollCount % 20 === 0) {
         logProgressDiagnostic('Polled progress state but main returned null.', { pollCount })
@@ -162,11 +163,10 @@ const applyCollapsedVisualState = (collapsed) => {
   isCollapsed = collapsed
   windowEl?.classList.toggle('is-collapsed', collapsed)
   if (collapseButtonEl) {
-    collapseButtonEl.textContent = collapsed ? '<' : '>'
-    collapseButtonEl.setAttribute(
-      'aria-label',
-      collapsed ? 'Expand progress widget' : 'Collapse progress widget',
-    )
+    const label = collapsed ? 'Expand progress widget' : 'Collapse progress widget'
+    collapseButtonEl.setAttribute('aria-expanded', String(!collapsed))
+    collapseButtonEl.setAttribute('aria-label', label)
+    collapseButtonEl.title = label
   }
 }
 
@@ -178,16 +178,20 @@ minimizeButtonEl?.addEventListener('click', () => {
   if (!shouldMinimize) {
     return
   }
-  tempAPI?.send?.('window:minimize')
+  progressApi?.send?.('window:minimize')
 })
 
 collapseButtonEl?.addEventListener('click', () => {
   const nextCollapsed = !isCollapsed
   applyCollapsedVisualState(nextCollapsed)
-  tempAPI?.send?.('export-progress:set-collapsed', { collapsed: nextCollapsed })
+  progressApi?.send?.('export-progress:set-collapsed', { collapsed: nextCollapsed })
 })
 
-const cleanupExportProgress = tempAPI?.on?.('export:progress', (payload) => {
+closeButtonEl?.addEventListener('click', () => {
+  progressApi?.send?.('window:close')
+})
+
+const cleanupExportProgress = progressApi?.on?.('export:progress', (payload) => {
   if (!payload) return
   const progressLog = shouldLogProgress(payload.progress, lastPushedProgressLogBucket)
   if (progressLog.shouldLog) {
@@ -200,7 +204,7 @@ const cleanupExportProgress = tempAPI?.on?.('export:progress', (payload) => {
   applyProgress(payload.progress, payload.stage || 'Rendering...', 'push')
 })
 
-const cleanupExportComplete = tempAPI?.on?.('export:complete', (payload) => {
+const cleanupExportComplete = progressApi?.on?.('export:complete', (payload) => {
   isFinished = true
   logProgressDiagnostic('Received export:complete event.', payload)
 
@@ -218,9 +222,9 @@ const cleanupExportComplete = tempAPI?.on?.('export:complete', (payload) => {
 
 void setupTheme()
 logProgressDiagnostic('Script booted.', {
-  hasTempAPI: Boolean(tempAPI),
-  hasInvoke: Boolean(tempAPI?.invoke),
-  hasOn: Boolean(tempAPI?.on),
+  hasTempAPI: Boolean(progressApi),
+  hasInvoke: Boolean(progressApi?.invoke),
+  hasOn: Boolean(progressApi?.on),
   hasProgressFill: Boolean(progressFillEl),
   hasProgressText: Boolean(progressInlineTextEl),
   hasProgressTrack: Boolean(progressTrackEl),

@@ -37,6 +37,7 @@ export const useExportProcess = () => {
     })
 
     const cleanCompleteListener = window.electronAPI.onExportComplete(({ success, outputPath, error, duration }) => {
+      useEditorStore.getState().setPlaybackBlocked('export', false)
       setIsExporting(false)
       setProgress(100)
       setResult({ success, outputPath, error, duration })
@@ -45,12 +46,14 @@ export const useExportProcess = () => {
     return () => {
       cleanProgressListener()
       cleanCompleteListener()
+      useEditorStore.getState().setPlaybackBlocked('export', false)
     }
   }, [])
 
   // Handler to initiate the export process
   const handleStartExport = useCallback(async (settings: ExportSettings, outputPath: string) => {
     const fullState = useEditorStore.getState()
+    fullState.setPlaybackBlocked('export', true)
     const plainState = {
       platform: fullState.platform,
       videoPath: fullState.videoPath,
@@ -63,6 +66,8 @@ export const useExportProcess = () => {
       cutRegions: fullState.cutRegions,
       speedRegions: fullState.speedRegions,
       blurRegions: fullState.blurRegions,
+      textRegions: fullState.textRegions,
+      freezeFrameRegions: fullState.freezeFrameRegions,
       swapRegions: fullState.swapRegions,
       temporalPropertiesRegions: fullState.temporalPropertiesRegions,
       timelineLanes: fullState.timelineLanes,
@@ -80,6 +85,8 @@ export const useExportProcess = () => {
       audioUrl: fullState.audioUrl,
       volume: fullState.volume,
       isMuted: fullState.isMuted,
+      voiceCleanupPreset: fullState.voiceCleanupPreset,
+      voiceCleanupRumbleReduction: fullState.voiceCleanupRumbleReduction,
       systemAudioPath: fullState.systemAudioPath,
       systemAudioVolume: fullState.systemAudioVolume,
       systemAudioMuted: fullState.systemAudioMuted,
@@ -109,6 +116,7 @@ export const useExportProcess = () => {
         outputPath: outputPath,
       })
     } catch (e) {
+      fullState.setPlaybackBlocked('export', false)
       console.error('Export invocation failed', e)
       const message = extractErrorMessage(e)
       setResult({

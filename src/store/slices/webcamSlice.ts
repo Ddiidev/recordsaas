@@ -30,6 +30,10 @@ export const initialWebcamState: WebcamState = {
     borderWidth: DEFAULTS.CAMERA.STYLE.BORDER.WIDTH.defaultValue,
     borderColor: DEFAULTS.CAMERA.STYLE.BORDER.DEFAULT_COLOR_RGBA,
     crop: getDefaultWebcamCrop(),
+    backgroundRemovalMode: 'off',
+    chromaKeyColor: '#00ff00',
+    chromaKeyTolerance: 0.22,
+    chromaKeySoftness: 0.08,
   },
 }
 

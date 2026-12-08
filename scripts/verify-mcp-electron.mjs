@@ -4,8 +4,7 @@ import fsSync from 'node:fs'
 import path from 'node:path'
 import http from 'node:http'
 import { spawnSync } from 'node:child_process'
-import { app, BrowserWindow, clipboard, dialog, net, protocol } from 'electron'
-import { pathToFileURL } from 'node:url'
+import { app, BrowserWindow, clipboard, dialog, protocol } from 'electron'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 
@@ -30,18 +29,16 @@ async function run() {
   const { appState } = await import('../electron/main/state.ts')
   const { registerIpcHandlers } = await import('../electron/main/ipc/index.ts')
   const { resolveMediaRequestPath } = await import('../electron/main/lib/media-url.ts')
+  const { createMediaFileResponse } = await import('../electron/main/lib/media-response.ts')
   const { getFFmpegPath } = await import('../electron/main/lib/utils.ts')
   const { MCP_OPERATIONS, describeOperation } = await import('../src/lib/mcp/catalog.ts')
   const { default: Store } = await import('electron-store')
   const store = new Store()
   store.set('storage.recordsaasRootPath', path.join(sandbox, 'projects'))
-  protocol.handle('media', async (request) => {
+  protocol.handle('media', (request) => {
     const file = resolveMediaRequestPath(request.url, process.env.VITE_PUBLIC)
     if (!file || !fsSync.existsSync(file)) return new Response('Not found', { status: 404 })
-    const response = await net.fetch(pathToFileURL(file).href)
-    const headers = new Headers(response.headers)
-    headers.set('Access-Control-Allow-Origin', '*')
-    return new Response(response.body, { status: response.status, headers })
+    return createMediaFileResponse(request, file)
   })
   registerIpcHandlers()
   const importedFiles = new Set()
@@ -176,6 +173,18 @@ async function run() {
         }
         assert.fail(message)
       }
+      const previewMedia = () => renderer(`[...document.querySelectorAll('video, audio')]
+        .filter(element => element.currentSrc)
+        .map(element => ({ paused: element.paused, seeking: element.seeking, time: element.currentTime }))`)
+      const assertPreviewPaused = async () => {
+        await waitFor(async () => {
+          const media = await previewMedia()
+          return media.length > 0 && media.every(element => element.paused && !element.seeking)
+        }, 'Preview media continued playing')
+        const pausedMedia = await previewMedia()
+        await new Promise(resolve => setTimeout(resolve, 200))
+        assert.deepEqual(await previewMedia(), pausedMedia, 'Paused preview media advanced')
+      }
       assert.equal(await renderer('Boolean(document.querySelector(\'button[aria-label="Fit timeline (Shift+Z)"]\'))'), true)
       assert.equal(await renderer('Boolean(document.querySelector(\'[aria-label="Video aspect ratio"]\'))'), true)
       const layout = appState.editorWin.webContents.debugger
@@ -249,6 +258,64 @@ async function run() {
       for (const cut of batchCuts.createdCuts) assert.equal((await state('regions', { id: cut.id })).data, null)
       await command('playback.seek', { time: 0 })
       console.log('[verify-mcp] Save shortcut, close prompt, timeline fit, batch cuts, navigation and undo passed.')
+
+      const previewImage = async (time) => {
+        const result = await client.callTool({ name: 'editor_preview', arguments: { contextId: 'main', time } })
+        assert.equal(Boolean(result.isError), false, JSON.stringify(result.content.filter((item) => item.type === 'text')))
+        const image = result.content.find((item) => item.type === 'image')?.data
+        assert.ok(image)
+        return image
+      }
+      const originalTextFrame = await previewImage(2)
+      const textOverlay = await command('region.add', {
+        regionType: 'text', startTime: 1.5, duration: 1,
+        properties: { text: 'Build concluído', style: 'callout', x: 0.6, y: 0.5, fontSize: 56 },
+      })
+      assert.equal(textOverlay.region.text, 'Build concluído')
+      await waitFor(() => renderer('Boolean(document.querySelector(\'[aria-label="Font"]\'))'), 'Text typography settings missing')
+      const styled = {
+        fontFamily: 'georgia', fontSize: 72, fontWeight: 'bold', italic: true, alignment: 'left',
+        opacity: 0.9, outlineWidth: 3, outlineColor: '#111111', backgroundColor: '#fa2ddd',
+        backgroundOpacity: 1, cornerRadius: 0, showLeader: false,
+        enterAnimation: 'typewriter', enterDuration: 0.3, exitAnimation: 'fade', exitDuration: 0.3,
+        loopAnimation: 'pulse', loopDuration: 0.5,
+      }
+      await command('region.update', { id: textOverlay.id, updates: styled })
+      const styledRegion = (await state('regions', { id: textOverlay.id })).data
+      for (const [key, value] of Object.entries(styled)) assert.equal(styledRegion[key], value, key)
+      await waitFor(() => renderer(`document.querySelector('[aria-label="Font"]')?.textContent.includes('Georgia')`),
+        'Font did not update in the inspector')
+      await renderer(`(() => {
+        const input = [...document.querySelectorAll('label')].find(label => label.textContent === 'Font size').control
+        input.focus()
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, '90')
+        input.blur()
+      })()`)
+      assert.equal((await state('regions', { id: textOverlay.id })).data.fontSize, 90)
+      const textPreview = await previewImage(2)
+      if (textPreview === originalTextFrame) {
+        const previewClock = await renderer(`(() => {
+          const video = document.querySelector('#mcp-preview-source')
+          const context = document.querySelector('[data-mcp-preview]').getContext('2d')
+          return { currentTime: video?.currentTime, ready: video?.readyState, paused: video?.paused,
+            opacity: context.globalAlpha, textHandle: Boolean(document.querySelector('[aria-label="Move text overlay"]')) }
+        })()`)
+        assert.fail(`Text region did not change the canvas: ${JSON.stringify({ region: textOverlay.region, previewClock })}`)
+      }
+      await command('region.delete', { id: textOverlay.id })
+      assert.equal((await state('regions', { id: textOverlay.id })).data, null)
+      const frameToHold = await previewImage(0.5)
+      const frozen = await command('region.add', {
+        regionType: 'freeze-frame', startTime: 1.5, duration: 1,
+        properties: { frameTime: 0.5 },
+      })
+      assert.equal(frozen.region.frameTime, 0.5)
+      assert.ok(await previewImage(2) === frameToHold, 'Freeze frame did not match the chosen source frame')
+      assert.ok(await previewImage(2.7) !== frameToHold, 'Freeze frame continued after its right edge')
+      await command('history.undo')
+      assert.equal((await state('regions', { id: frozen.id })).data, null)
+      console.log('[verify-mcp] Text and freeze frame changed only the selected intervals in the real preview.')
+
       const { PRELOAD_SCRIPT, RENDERER_DIST } = await import('../electron/main/lib/constants.ts')
       const recoveryBuild = path.join(sandbox, 'editor-recovery')
       await fs.cp(RENDERER_DIST, recoveryBuild, { recursive: true })
@@ -315,7 +382,12 @@ async function run() {
       }
       console.log('[verify-mcp] Failed project saves preserved existing media and metadata; update and replacement succeeded.')
 
+      await command('playback.seek', { time: 0 })
+      assert.equal((await command('playback.play')).isPlaying, true)
+      await waitFor(async () => (await previewMedia()).some(element => !element.paused), 'Preview did not start playing')
       await renderer(`document.querySelector('button[aria-label="Open Settings"]').click()`)
+      assert.equal((await command('playback.play')).isPlaying, false)
+      await assertPreviewPaused()
       await waitFor(
         () =>
           renderer(
@@ -351,6 +423,9 @@ async function run() {
       await waitFor(() => manager.getMcpServerStatus().running, 'UI enable did not restart MCP')
       client = await connect(manager.getMcpServerStatus().endpoint)
       assert.ok((await tool('editor_help', { topic: 'takes' })).topics.takes.details['take.trim'].inputSchema)
+      await renderer(`[...document.querySelectorAll('h2')].find(heading => heading.textContent === 'Settings')
+        .closest('[data-interactive]').parentElement.click()`)
+      await assertPreviewPaused()
       console.log('[verify-mcp] Rendered settings enable/disable/status and actual clipboard URL passed.')
       await command('take.mode', { enabled: true })
       await command('playback.play')
@@ -495,6 +570,14 @@ async function run() {
       silenceProject.changeSoundRegions = {}
       await fs.writeFile(savedProjectPath, JSON.stringify(silenceProject, null, 2))
       await longCommand('project.open', { path: savedProjectPath })
+      const microphoneCut = await command('region.add', {
+        regionType: 'change-sound', startTime: 0.5, duration: 0.9,
+        properties: { sourceKey: 'recording-mic', volume: 0.3 },
+      })
+      assert.equal(microphoneCut.region.volume, 0.3)
+      assert.equal(microphoneCut.region.sourceKey, 'recording-mic')
+      await command('history.undo')
+      assert.equal((await state('regions', { id: microphoneCut.id })).data, null)
       const regionsBeforeAnalysis = (await state('regions')).page.total
       const reviewed = await longCommand('audio.previewSilence', { source: 'recording' })
       assert.equal(reviewed.ranges.length, 2)
@@ -535,6 +618,7 @@ async function run() {
         legacyPath,
         JSON.stringify({
           videoPath: video,
+          audioPath: silenceRecording,
           metadata: [],
           videoDimensions: { width: 320, height: 180 },
           recordingGeometry: { x: 0, y: 0, width: 320, height: 180 },
@@ -543,6 +627,7 @@ async function run() {
       )
       await longCommand('project.open', { path: legacyPath })
       assert.equal((await state()).summary.projectOpen, true)
+      assert.equal((await state('audio')).data.microphone.muted, false)
       await longCommand('project.open', { path: path.join(sandbox, 'missing.rsproj') }).then(
         () => assert.fail('Missing project succeeded'),
         () => undefined,
@@ -555,8 +640,31 @@ async function run() {
         settings: { format: 'mp4', resolution: '480p', fps: 30, quality: 'low', adaptiveRender: false },
         outputPath: path.join(sandbox, 'export.mp4'),
       }
+      const exportText = await command('region.add', {
+        regionType: 'text', startTime: 3, duration: 1,
+        properties: { text: 'Export overlay', style: 'callout', ...styled, opacity: 1, enterAnimation: 'fade' },
+      })
+      const exportHold = await command('region.add', {
+        regionType: 'freeze-frame', startTime: 1.5, duration: 1, properties: { frameTime: 0.5 },
+      })
+      await command('region.add', {
+        regionType: 'change-sound', startTime: 0.5, duration: 0.9,
+        properties: { sourceKey: 'recording-mic', volume: 0.25 },
+      })
+      const exportProject = await longCommand('project.save', { name: 'Editor effect verification' })
+      await longCommand('project.open', { path: path.join(exportProject.filePath, 'project.rsproj') })
+      const restoredText = (await state('regions', { id: exportText.id })).data
+      assert.equal(restoredText.text, 'Export overlay')
+      assert.equal(restoredText.startTime, 3)
+      assert.equal(restoredText.duration, 1)
+      for (const [key, value] of Object.entries({ ...styled, opacity: 1, enterAnimation: 'fade' })) assert.equal(restoredText[key], value, key)
+      assert.equal((await state('regions', { id: exportHold.id })).data.frameTime, 0.5)
+      assert.equal((await command('playback.play')).isPlaying, true)
+      await waitFor(async () => (await previewMedia()).some(element => !element.paused), 'Preview did not start before opening Export')
       await renderer('[...document.querySelectorAll("button")].find(item => item.innerText.trim() === "Export").click()')
       await waitFor(() => renderer('Boolean(document.querySelector(\'[aria-label="Export output path"]\'))'), 'Video export dialog missing')
+      assert.equal((await command('playback.play')).isPlaying, false)
+      await assertPreviewPaused()
       const showSave = dialog.showSaveDialog
       try {
         dialog.showSaveDialog = async () => ({ canceled: false, filePath: path.join(sandbox, 'chosen-output.mp4') })
@@ -568,14 +676,74 @@ async function run() {
       } finally {
         dialog.showSaveDialog = showSave
       }
-      await renderer('[...document.querySelectorAll("button")].find(item => item.innerText.trim() === "Cancel").click()')
-      const exported = await longCommand('export.start', exportArgs)
+      await renderer(`(() => {
+        const exportDialog = document.querySelector('[aria-label="Export output path"]').closest('.modal-backdrop')
+        const cancel = [...exportDialog.querySelectorAll('button')].find(button => button.textContent.trim() === 'Cancel')
+        cancel.click()
+      })()`)
+      await waitFor(() => renderer(`!document.querySelector('[aria-label="Export output path"]')`), 'Video export dialog stayed open')
+      await assertPreviewPaused()
+      assert.equal((await command('playback.play')).isPlaying, true)
+      await waitFor(async () => (await previewMedia()).some(element => !element.paused), 'Preview did not start before MCP export')
+      const { jobId: exportJob } = await command('export.start', exportArgs)
+      assert.equal((await command('playback.play')).isPlaying, false)
+      await assertPreviewPaused()
+      const exported = (await finishJob(exportJob)).result
+      await assertPreviewPaused()
       assert.equal(exported.success, true)
       assert.ok((await fs.stat(exportArgs.outputPath)).size > 1000)
+      const calloutPixels = (time) => {
+        const frame = spawnSync(getFFmpegPath(), [
+          '-hide_banner', '-loglevel', 'error', '-ss', String(time), '-i', exportArgs.outputPath,
+          '-vf', 'crop=160:64:iw/2-80:ih*0.75-32', '-frames:v', '1',
+          '-pix_fmt', 'rgb24', '-threads', '1', '-f', 'rawvideo', '-',
+        ], { windowsHide: true })
+        assert.equal(frame.status, 0, frame.stderr.toString())
+        assert.equal(frame.stdout.length, 160 * 64 * 3)
+        let matching = 0
+        for (let index = 0; index < frame.stdout.length; index += 3) {
+          const [red, green, blue] = frame.stdout.subarray(index, index + 3)
+          if (red > 210 && green < 105 && blue > 170 && blue < 235) matching++
+        }
+        return matching
+      }
+      const fadedIn = calloutPixels(3.5)
+      assert.ok(fadedIn > 400, `Styled callout background is missing from the exported video (${fadedIn} matching pixels)`)
+      assert.ok(calloutPixels(3.03) < fadedIn / 3, 'Callout fade-in was not rendered')
+      assert.ok(calloutPixels(3.94) < fadedIn / 3, 'Callout fade-out was not rendered')
+      const microphoneLevelAt = (time) => {
+        const measured = spawnSync(getFFmpegPath(), [
+          '-hide_banner', '-ss', String(time), '-i', exportArgs.outputPath, '-t', '0.2',
+          '-map', '0:a:0', '-af', 'volumedetect', '-f', 'null', '-',
+        ], { encoding: 'utf8', windowsHide: true })
+        assert.equal(measured.status, 0, measured.stderr)
+        const level = measured.stderr.match(/mean_volume: (-?[0-9.]+) dB/)
+        assert.ok(level, measured.stderr)
+        return Number(level[1])
+      }
+      assert.ok(microphoneLevelAt(1.75) - microphoneLevelAt(0.75) >= 9, 'Microphone was not reduced in the exported interval')
+      console.log('[verify-mcp] Text and freeze frame survived project reload. The exported microphone interval is attenuated.')
       const previousExport = await fs.readFile(exportArgs.outputPath)
       const cancelledJob = (await command('export.start', exportArgs)).jobId
       await command('job.cancel', { jobId: cancelledJob })
       await finishJob(cancelledJob, 'cancelled')
+      assert.deepEqual(await fs.readFile(exportArgs.outputPath), previousExport)
+      await waitFor(() => appState.exportProgressWin === null, 'Cancelled progress window did not close')
+      const { jobId: closedJob } = await command('export.start', exportArgs)
+      await waitFor(() => appState.exportProgressWin, 'Export progress window was not created')
+      const progressWindow = appState.exportProgressWin
+      const progressUi = (code) => progressWindow.webContents.executeJavaScript(code, true)
+      await waitFor(() => progressUi('document.readyState === "complete" && Boolean(document.querySelector("#close-btn svg"))'),
+        'Progress window controls did not load')
+      const actions = await progressUi('[...document.querySelectorAll(".window-actions button")].map(button => button.id)')
+      assert.deepEqual(actions, ['minimize-btn', 'collapse-btn', 'close-btn'])
+      await progressUi('document.querySelector("#collapse-btn").click()')
+      await waitFor(() => progressWindow.getBounds().width === 52, 'Progress window did not collapse')
+      assert.equal(await progressUi('document.querySelector("#collapse-btn").getAttribute("aria-expanded")'), 'false')
+      assert.ok(await progressUi('document.querySelector("#close-btn").getBoundingClientRect().width > 0'))
+      await progressUi('document.querySelector("#close-btn").click()')
+      await finishJob(closedJob, 'cancelled')
+      await waitFor(() => progressWindow.isDestroyed() && appState.editorWin.isVisible(), 'Closing progress did not restore the editor')
       assert.deepEqual(await fs.readFile(exportArgs.outputPath), previousExport)
       assert.equal((await longCommand('export.start', exportArgs)).success, true)
       const blockedExportPath = path.join(sandbox, 'blocked-export.mp4')

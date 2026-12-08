@@ -51,6 +51,7 @@ import {
   Square as SquareIcon,
   StyleBorder as StyleBorderIcon,
   Trash as TrashIcon,
+  Type as TypeIcon,
   Upload as UploadIcon,
   UploadSquareSolid as UploadSquareSolidIcon,
   Undo as UndoIcon,
@@ -349,6 +350,7 @@ export const Ban = withIconMotion(BanCircleIcon, 'Ban')
 export const PlayerPlay = withIconMotion(PlayIcon, 'PlayerPlay')
 export const PlayerTrackPrev = withIconMotion(RewindIcon, 'PlayerTrackPrev')
 export const PlayerPause = withIconMotion(PauseIcon, 'PlayerPause')
+export const TextIcon = withIconMotion(TypeIcon, 'TextIcon')
 export const PlayerSkipBack = withIconMotion(SkipPrevIcon, 'PlayerSkipBack')
 export const PlayerSkipForward = withIconMotion(SkipNextIcon, 'PlayerSkipForward')
 

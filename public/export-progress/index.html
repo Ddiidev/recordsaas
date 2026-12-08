@@ -8,16 +8,25 @@
 </head>
 <body>
   <div class="window">
-    <div class="content" id="content">
-      <div class="header">
-        <div id="progress-inline-text" class="progress-inline-text">Rendering 0%</div>
-        <button id="minimize-btn" class="minimize-btn" type="button" aria-label="Minimize progress window">-</button>
-      </div>
-      <div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
-        <div id="progress-fill" class="progress-fill" aria-hidden="true"></div>
+    <div class="header">
+      <div id="progress-inline-text" class="progress-inline-text">Rendering 0%</div>
+      <div class="window-actions">
+        <button id="minimize-btn" class="window-btn" type="button" aria-label="Minimize progress window" title="Minimize progress window">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12H18"/></svg>
+        </button>
+        <button id="collapse-btn" class="window-btn" type="button" aria-label="Collapse progress widget"
+          title="Collapse progress widget" aria-expanded="true" aria-controls="progress-track">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6L15 12L9 18"/></svg>
+        </button>
+        <button id="close-btn" class="window-btn" type="button" aria-label="Cancel export and close" title="Cancel export and close">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.75827 17.2426L12.0009 12M17.2435 6.75736L12.0009 12M12.0009 12L6.75827 6.75736M12.0009 12L17.2435 17.2426"/></svg>
+        </button>
       </div>
     </div>
-    <button id="collapse-btn" class="collapse-btn" type="button" aria-label="Collapse progress widget">&gt;</button>
+    <div id="progress-track" class="progress-track" role="progressbar" aria-label="Export progress"
+      aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+      <div id="progress-fill" class="progress-fill" aria-hidden="true"></div>
+    </div>
   </div>
 
   <script src="./index.js"></script>

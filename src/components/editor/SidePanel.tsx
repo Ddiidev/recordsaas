@@ -112,6 +112,8 @@ export function SidePanel() {
     mediaAudioRegions,
     changeSoundRegions,
     floatingMonitorRegions,
+    textRegions,
+    freezeFrameRegions,
     webcamVideoUrl,
     hasAudioTrack,
     assetTimelineEditing,
@@ -132,6 +134,8 @@ export function SidePanel() {
       mediaAudioRegions: state.mediaAudioRegions,
       changeSoundRegions: state.changeSoundRegions,
       floatingMonitorRegions: state.floatingMonitorRegions,
+      textRegions: state.textRegions,
+      freezeFrameRegions: state.freezeFrameRegions,
       webcamVideoUrl: state.webcamVideoUrl,
       hasAudioTrack: state.hasAudioTrack,
       assetTimelineEditing: state.assetTimelineEditing,
@@ -154,7 +158,9 @@ export function SidePanel() {
       temporalPropertiesRegions[selectedRegionId] ||
       mediaAudioRegions[selectedRegionId] ||
       changeSoundRegions[selectedRegionId] ||
-      floatingMonitorRegions[selectedRegionId]
+      floatingMonitorRegions[selectedRegionId] ||
+      textRegions[selectedRegionId] ||
+      freezeFrameRegions[selectedRegionId]
     )
   }, [
     selectedRegionId,
@@ -167,6 +173,8 @@ export function SidePanel() {
     mediaAudioRegions,
     changeSoundRegions,
     floatingMonitorRegions,
+    textRegions,
+    freezeFrameRegions,
   ])
 
   // Auto switch to 'general' tab when a region is selected

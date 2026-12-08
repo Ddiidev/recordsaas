@@ -30,6 +30,7 @@ import type { MetaDataItem, ZoomRegion, CursorFrame, FrameStyles } from '../../t
 import { BLUR_REGION, DEFAULTS, SWAP_REGION, ZOOM } from '../../lib/constants'
 import { initialFrameState, recalculateCanvasDimensions } from './frameSlice'
 import { initialWebcamState } from './webcamSlice'
+import { initialAudioState } from './audioSlice'
 import { prepareCursorBitmaps } from '../../lib/utils'
 import {
   createDefaultTimelineLane,
@@ -157,6 +158,8 @@ const createAssetTimeline = (
   swapRegions: {},
   temporalPropertiesRegions: {},
   floatingMonitorRegions: {},
+  textRegions: {},
+  freezeFrameRegions: {},
   mediaAudioClip: null,
   mediaAudioRegions: {},
   blurDefaults: {
@@ -259,6 +262,8 @@ const parseAssetTimeline = (
       initialWebcamState.webcamLayout,
     ),
     floatingMonitorRegions: timeline.floatingMonitorRegions || {},
+    textRegions: timeline.textRegions || {},
+    freezeFrameRegions: timeline.freezeFrameRegions || {},
     mediaAudioClip,
     mediaAudioRegions: parseMediaAudioRegions(
       timeline.mediaAudioRegions,
@@ -1211,6 +1216,8 @@ export const createProjectSlice: Slice<ProjectState, ProjectActions> = (set, get
         state.cutRegions = (parsedData.cutRegions as typeof state.cutRegions) || {}
         state.speedRegions = (parsedData.speedRegions as typeof state.speedRegions) || {}
         state.blurRegions = (parsedData.blurRegions as typeof state.blurRegions) || {}
+        state.textRegions = (parsedData.textRegions as typeof state.textRegions) || {}
+        state.freezeFrameRegions = (parsedData.freezeFrameRegions as typeof state.freezeFrameRegions) || {}
         state.timelineLanes = (parsedData.timelineLanes as typeof state.timelineLanes) || [createDefaultTimelineLane()]
         const hasCutOrChangeSoundContent =
           (!!parsedData.cutRegions && Object.keys(parsedData.cutRegions).length > 0) ||
@@ -1277,6 +1284,15 @@ export const createProjectSlice: Slice<ProjectState, ProjectActions> = (set, get
         }
         state.systemAudioVolume = clampAudioVolume(parsedData.systemAudioVolume)
         state.systemAudioMuted = parsedData.systemAudioMuted === true
+        state.volume = clampAudioVolume(parsedData.volume ?? parsedData.recordingVolume)
+        state.isMuted = (parsedData.isMuted ?? parsedData.recordingMuted) === true
+        state.voiceCleanupPreset =
+          parsedData.voiceCleanupPreset === 'light' || parsedData.voiceCleanupPreset === 'medium'
+            ? parsedData.voiceCleanupPreset
+            : 'off'
+        state.voiceCleanupRumbleReduction = parsedData.voiceCleanupRumbleReduction === true
+        state.cameraCompareMode = 'processed'
+        state.voiceCleanupPreview = 'processed'
         state.recordingSyncOffsetMs = clampSyncOffsetMs(parsedData.recordingSyncOffsetMs)
         state.systemAudioSyncOffsetMs = clampSyncOffsetMs(parsedData.systemAudioSyncOffsetMs)
         state.webcamSyncOffsetMs = clampSyncOffsetMs(parsedData.webcamSyncOffsetMs)
@@ -1530,7 +1546,7 @@ export const createProjectSlice: Slice<ProjectState, ProjectActions> = (set, get
     }),
   resetProjectState: () => {
     set((state) => {
-      Object.assign(state, initialProjectState)
+      Object.assign(state, initialProjectState, initialAudioState)
       state.zoomRegions = {}
       state.cutRegions = {}
       state.speedRegions = {}
@@ -1539,6 +1555,8 @@ export const createProjectSlice: Slice<ProjectState, ProjectActions> = (set, get
       state.temporalPropertiesRegions = {}
       state.mediaAudioRegions = {}
       state.changeSoundRegions = {}
+      state.textRegions = {}
+      state.freezeFrameRegions = {}
       state.timelineLanes = [createDefaultTimelineLane()]
       state.selectedRegionId = null
       state.activeZoomRegionId = null
@@ -1852,6 +1870,8 @@ export const createProjectSlice: Slice<ProjectState, ProjectActions> = (set, get
           audioWaveformVisibility: cloneSerializable(state.audioWaveformVisibility),
           volume: state.volume,
           isMuted: state.isMuted,
+          voiceCleanupPreset: state.voiceCleanupPreset,
+          voiceCleanupRumbleReduction: state.voiceCleanupRumbleReduction,
           mediaAudioClip: cloneSerializable(state.mediaAudioClip),
           mediaAudioRegions: cloneSerializable(state.mediaAudioRegions),
           changeSoundRegions: cloneSerializable(state.changeSoundRegions),
@@ -1873,6 +1893,8 @@ export const createProjectSlice: Slice<ProjectState, ProjectActions> = (set, get
           swapRegions: cloneSerializable(state.swapRegions),
           temporalPropertiesRegions: cloneSerializable(state.temporalPropertiesRegions),
           floatingMonitorRegions: cloneSerializable(state.floatingMonitorRegions),
+          textRegions: cloneSerializable(state.textRegions),
+          freezeFrameRegions: cloneSerializable(state.freezeFrameRegions),
           cursorStyles: cloneSerializable(state.cursorStyles),
           isWebcamVisible: state.isWebcamVisible,
           selectedRegionId: state.selectedRegionId,
@@ -1916,6 +1938,8 @@ export const createProjectSlice: Slice<ProjectState, ProjectActions> = (set, get
       state.swapRegions = assetTimeline.swapRegions
       state.temporalPropertiesRegions = assetTimeline.temporalPropertiesRegions
       state.floatingMonitorRegions = assetTimeline.floatingMonitorRegions
+      state.textRegions = assetTimeline.textRegions
+      state.freezeFrameRegions = {}
       state.cursorStyles = assetCursorStyles
       state.mediaAudioClip = cloneSerializable(assetTimeline.mediaAudioClip)
       state.mediaAudioRegions = cloneSerializable(assetTimeline.mediaAudioRegions)
@@ -1954,6 +1978,8 @@ export const createProjectSlice: Slice<ProjectState, ProjectActions> = (set, get
           swapRegions: cloneSerializable(state.swapRegions),
           temporalPropertiesRegions: cloneSerializable(state.temporalPropertiesRegions),
           floatingMonitorRegions: cloneSerializable(state.floatingMonitorRegions),
+          textRegions: cloneSerializable(state.textRegions),
+          freezeFrameRegions: cloneSerializable(state.freezeFrameRegions),
           mediaAudioClip: cloneSerializable(state.mediaAudioClip),
           mediaAudioRegions: cloneSerializable(state.mediaAudioRegions),
           blurDefaults: cloneSerializable(editing.blurDefaults),
@@ -1984,6 +2010,8 @@ export const createProjectSlice: Slice<ProjectState, ProjectActions> = (set, get
       state.audioWaveformVisibility = main.audioWaveformVisibility ?? { recording: true, systemAudio: true }
       state.volume = clampAudioVolume(main.volume)
       state.isMuted = main.isMuted
+      state.voiceCleanupPreset = main.voiceCleanupPreset ?? 'off'
+      state.voiceCleanupRumbleReduction = main.voiceCleanupRumbleReduction ?? false
       state.mediaAudioClip = main.mediaAudioClip
       state.mediaAudioRegions = main.mediaAudioRegions
       state.changeSoundRegions = main.changeSoundRegions
@@ -2005,6 +2033,8 @@ export const createProjectSlice: Slice<ProjectState, ProjectActions> = (set, get
       state.swapRegions = main.swapRegions
       state.temporalPropertiesRegions = main.temporalPropertiesRegions
       state.floatingMonitorRegions = main.floatingMonitorRegions
+      state.textRegions = main.textRegions
+      state.freezeFrameRegions = main.freezeFrameRegions
       state.cursorStyles = main.cursorStyles
       state.isWebcamVisible = main.isWebcamVisible
       state.takeModeEnabled = main.takeModeEnabled
@@ -2014,7 +2044,7 @@ export const createProjectSlice: Slice<ProjectState, ProjectActions> = (set, get
       state.selectedTakeId = main.selectedTakeId
       state.selectedRegionId = main.selectedRegionId
       state.currentTime = main.currentTime
-      state.isPlaying = main.isPlaying
+      state.isPlaying = main.isPlaying && !state.isPlaybackBlocked
       state.assetTimelineEditing = main.assetTimelineEditing
     })
   },

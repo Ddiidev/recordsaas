@@ -3,7 +3,7 @@ import { useStore } from 'zustand'
 import { useShallow } from 'zustand/react/shallow'
 import {
   AdjustmentsHorizontal, ArrowBackUp, ArrowForwardUp, Clock, Copy, DotsVertical, FlipScissorsIcon, FullscreenIcon,
-  PlayerSkipBack, PlayerSkipForward, PlayerTrackNext, Refresh, Scissors, Search, Trash, ZoomIn,
+  PlayerSkipBack, PlayerSkipForward, PlayerTrackNext, PlayerPause, Refresh, Scissors, Search, TextIcon, Trash, ZoomIn,
 } from '@icons'
 import { beginEditorHistoryBatch, finishEditorHistoryBatch, fitEditorTimeline, useEditorStore } from '../../store/editorStore'
 import { findEditPoint } from '../../lib/timeline-edits'
@@ -42,7 +42,8 @@ export function PreviewControls({ onSplit, shortcutsEnabled }: { onSplit: () => 
     ? positionTakes(state.takes, state.takeTransitions).find(({ take }) => take.id === selectedTakeId)
     : undefined
   const splitRegion = selectedRegionId
-    ? state.floatingMonitorRegions[selectedRegionId] ?? state.mediaAudioRegions[selectedRegionId] ?? state.changeSoundRegions[selectedRegionId]
+    ? state.floatingMonitorRegions[selectedRegionId] ?? state.mediaAudioRegions[selectedRegionId] ??
+      state.changeSoundRegions[selectedRegionId] ?? state.textRegions[selectedRegionId] ?? state.freezeFrameRegions[selectedRegionId]
     : undefined
   const splitStart = selectedTake?.start ?? splitRegion?.startTime
   const splitEnd = selectedTake?.end ?? (splitRegion ? splitRegion.startTime + splitRegion.duration : undefined)
@@ -94,6 +95,8 @@ export function PreviewControls({ onSplit, shortcutsEnabled }: { onSplit: () => 
     { name: 'Swap camera', icon: Refresh, run: state.addSwapRegion },
     { name: 'Temporal properties', icon: Clock, run: state.addTemporalPropertiesRegion, disabled: !!state.assetTimelineEditing },
     { name: 'Change sound', icon: AdjustmentsHorizontal, run: () => state.addChangeSoundRegion({ startTime: currentTime }) },
+    { name: 'Text and callouts', icon: TextIcon, run: () => state.addTextRegion() },
+    { name: 'Freeze frame', icon: PlayerPause, run: () => state.addFreezeFrameRegion(), disabled: !!state.assetTimelineEditing },
     { name: 'Duplicate region', icon: Copy, run: () => selectedRegionId && state.duplicateRegion(selectedRegionId), disabled: !selectedRegionId },
     { name: 'Delete region', icon: Trash, run: () => selectedRegionId && state.deleteRegion(selectedRegionId), disabled: !selectedRegionId },
   ]

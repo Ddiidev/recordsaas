@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, memo, useState, useCallback, useMemo } from 'react'
+import React, { useEffect, useLayoutEffect, useRef, memo, useState, useCallback, useMemo } from 'react'
 import { useEditorStore } from '../../store/editorStore'
 import {
   ExitFullscreenIcon,
@@ -14,7 +14,7 @@ import {
 import { useShallow } from 'zustand/react/shallow'
 import { formatTime } from '../../lib/utils'
 import { audioVolumeSettingToGain } from '../../lib/audio-volume'
-import { resumePreviewAudioContextFor, setPreviewAudioVolume } from '../../lib/preview-audio'
+import { resumePreviewAudioContextFor, setPreviewAudioPlaybackBlocked, setPreviewAudioVolume } from '../../lib/preview-audio'
 import { calcRealDuration } from '../../lib/real-duration'
 import { Slider } from '../ui/slider'
 import { Button } from '../ui/button'
@@ -22,11 +22,16 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '.
 import type { AspectRatio } from '../../types'
 import { SimpleTooltip } from '../ui/tooltip'
 import { drawScene } from '../../lib/renderer'
+import { drawTimelineText } from '../../lib/timeline-text'
+import { getFreezeFrameSource } from '../../lib/freeze-frame'
+import { PreviewFreezeFrame } from '../../lib/preview-freeze-frame'
+import { preparePersonSegmentation } from '../../lib/webcam-segmentation'
 import { cn } from '../../lib/utils'
 import { toMediaUrl } from '../../lib/media-url'
-import { getTopActiveRegionAtTime, getTopRegionByPredicate } from '../../lib/timeline-lanes'
+import { getTopActiveRegionAtTime, getTopRegionByPredicate, isRegionActiveAtTime } from '../../lib/timeline-lanes'
 import { BlurOverlayEditor } from './preview/BlurOverlayEditor'
 import { FloatingMonitorOverlayEditor } from './preview/FloatingMonitorOverlayEditor'
+import { TextOverlayEditor } from './preview/TextOverlayEditor'
 import type { Background, ChangeSoundSourceKey, FloatingMonitor, FloatingMonitorRegion } from '../../types'
 import {
   getTakeScopedZoomRegions,
@@ -210,8 +215,9 @@ const reportMediaPlaybackFailure = (element: HTMLMediaElement, error: unknown) =
 const requestMediaPlayback = (element: HTMLMediaElement | null, shouldPlay: boolean) => {
   if (!element) return
 
-  requestedMediaPlayback.set(element, shouldPlay)
-  if (!shouldPlay) {
+  const canPlay = shouldPlay && !useEditorStore.getState().isPlaybackBlocked
+  requestedMediaPlayback.set(element, canPlay)
+  if (!canPlay) {
     interruptedMediaPlayRetries.delete(element)
     element.pause()
     return
@@ -247,7 +253,7 @@ const requestMediaPlayback = (element: HTMLMediaElement | null, shouldPlay: bool
       const retryCount = interruptedMediaPlayRetries.get(element) ?? 0
       if (requestedMediaPlayback.get(element) && element.paused && retryCount < 1) {
         interruptedMediaPlayRetries.set(element, retryCount + 1)
-        window.requestAnimationFrame(() => requestMediaPlayback(element, true))
+        window.requestAnimationFrame(() => requestMediaPlayback(element, requestedMediaPlayback.get(element) === true))
       }
     })
 }
@@ -263,14 +269,17 @@ export const Preview = memo(
     videoRef,
     onSeekFrame,
     isTimelineScrubbing,
+    suspendRendering,
   }: {
     videoRef: React.RefObject<HTMLVideoElement>
     onSeekFrame: (direction: 'next' | 'prev') => void
     isTimelineScrubbing: boolean
+    suspendRendering: boolean
   }) => {
     const {
       videoUrl,
       audioUrl,
+      audioPath,
       systemAudioUrl,
       systemAudioVolume,
       systemAudioMuted,
@@ -289,6 +298,8 @@ export const Preview = memo(
       cutRegions,
       speedRegions,
       blurRegions,
+      textRegions,
+      freezeFrameRegions,
       swapRegions,
       temporalPropertiesRegions,
       timelineLanes,
@@ -303,10 +314,15 @@ export const Preview = memo(
       webcamLayout,
       webcamPosition,
       webcamStyles,
+      cameraCompareMode,
       videoDimensions,
       canvasDimensions,
       volume,
       isMuted,
+      voiceCleanupPreset,
+      voiceCleanupRumbleReduction,
+      voiceCleanupPreview,
+      setVoiceCleanupPreviewStatus,
       setCurrentTime,
       setCurrentTimeThrottled,
       setSelectedRegionId,
@@ -321,6 +337,7 @@ export const Preview = memo(
       useShallow((state) => ({
         videoUrl: state.videoUrl,
         audioUrl: state.audioUrl,
+        audioPath: state.audioPath,
         systemAudioUrl: state.systemAudioUrl,
         systemAudioVolume: state.systemAudioVolume,
         systemAudioMuted: state.systemAudioMuted,
@@ -339,6 +356,8 @@ export const Preview = memo(
         cutRegions: state.cutRegions,
         speedRegions: state.speedRegions,
         blurRegions: state.blurRegions,
+        textRegions: state.textRegions,
+        freezeFrameRegions: state.freezeFrameRegions,
         swapRegions: state.swapRegions,
         temporalPropertiesRegions: state.temporalPropertiesRegions,
         timelineLanes: state.timelineLanes,
@@ -353,10 +372,15 @@ export const Preview = memo(
         webcamLayout: state.webcamLayout,
         webcamPosition: state.webcamPosition,
         webcamStyles: state.webcamStyles,
+        cameraCompareMode: state.cameraCompareMode,
         videoDimensions: state.videoDimensions,
         canvasDimensions: state.canvasDimensions,
         volume: state.volume,
         isMuted: state.isMuted,
+        voiceCleanupPreset: state.voiceCleanupPreset,
+        voiceCleanupRumbleReduction: state.voiceCleanupRumbleReduction,
+        voiceCleanupPreview: state.voiceCleanupPreview,
+        setVoiceCleanupPreviewStatus: state.setVoiceCleanupPreviewStatus,
         setCurrentTime: state.setCurrentTime,
         setCurrentTimeThrottled: state.setCurrentTimeThrottled,
         setSelectedRegionId: state.setSelectedRegionId,
@@ -420,9 +444,14 @@ export const Preview = memo(
     }, [frameStyles.background, temporalPropertiesRegions])
     const [bgImages, setBgImages] = useState<Map<string, HTMLImageElement>>(() => new Map())
     const canvasRef = useRef<HTMLCanvasElement>(null)
+    const previewFreezeFrame = useMemo(() => new PreviewFreezeFrame(), [])
+    const [freezeFrameFailed, setFreezeFrameFailed] = useState(false)
+    const [personSegmentationFailed, setPersonSegmentationFailed] = useState(false)
+    useEffect(() => () => previewFreezeFrame.clear(), [previewFreezeFrame])
     const previewStageRef = useRef<HTMLDivElement>(null)
     const webcamVideoRef = useRef<HTMLVideoElement>(null)
     const recordingAudioRef = useRef<HTMLAudioElement>(null)
+    const [processedRecordingAudioUrl, setProcessedRecordingAudioUrl] = useState<string | null>(null)
     const systemAudioRef = useRef<HTMLAudioElement>(null)
     const mediaAudioRef = useRef<HTMLAudioElement>(null)
     const floatingMonitorVideoRefs = useRef(new Map<string, HTMLVideoElement>())
@@ -459,6 +488,32 @@ export const Preview = memo(
     const [playbackUiTime, setPlaybackUiTime] = useState(0)
     const [previewStageSize, setPreviewStageSize] = useState({ width: 0, height: 0 })
     const hasSeparateAudioTracks = !!audioUrl || !!systemAudioUrl || !!mediaAudioClip?.url
+
+    useEffect(() => {
+      let cancelled = false
+      if (!audioPath || (voiceCleanupPreset === 'off' && !voiceCleanupRumbleReduction)) {
+        setProcessedRecordingAudioUrl(null)
+        setVoiceCleanupPreviewStatus('idle')
+        return
+      }
+      setProcessedRecordingAudioUrl(null)
+      setVoiceCleanupPreviewStatus('processing')
+      void window.electronAPI
+        .processVoiceCleanup({ filePath: audioPath, preset: voiceCleanupPreset, reduceRumble: voiceCleanupRumbleReduction })
+        .then(({ filePath }) => {
+          if (cancelled) return
+          setProcessedRecordingAudioUrl(toMediaUrl(filePath))
+          setVoiceCleanupPreviewStatus('ready')
+        })
+        .catch((error) => {
+          console.warn('[Preview] Failed to prepare voice cleanup preview:', error)
+          if (!cancelled) setVoiceCleanupPreviewStatus('failed')
+        })
+      return () => {
+        cancelled = true
+      }
+    }, [audioPath, voiceCleanupPreset, voiceCleanupRumbleReduction, setVoiceCleanupPreviewStatus])
+
     const shouldLimitPreviewAudio = (!isMuted && volume > 1) || (!systemAudioMuted && systemAudioVolume > 1)
     const previewRaster = useMemo(() => {
       const canonicalWidth = Math.max(1, canvasDimensions.width)
@@ -799,6 +854,18 @@ export const Preview = memo(
     const inactivityTimerRef = useRef<number | null>(null)
     const previewContainerRef = useRef<HTMLDivElement>(null)
 
+    useLayoutEffect(() => {
+      setPreviewAudioPlaybackBlocked(useEditorStore.getState().isPlaybackBlocked)
+      return useEditorStore.subscribe((state, previous) => {
+        if (state.isPlaybackBlocked === previous.isPlaybackBlocked) return
+        setPreviewAudioPlaybackBlocked(state.isPlaybackBlocked)
+        if (state.isPlaybackBlocked) {
+          previewContainerRef.current?.querySelectorAll<HTMLMediaElement>('video, audio')
+            .forEach((element) => requestMediaPlayback(element, false))
+        }
+      })
+    }, [])
+
     // This effect handles the auto-hiding control bar in fullscreen mode.
     useEffect(() => {
       if (!isPreviewFullScreen) {
@@ -910,6 +977,7 @@ export const Preview = memo(
     )
 
     const renderCanvas = useCallback(() => {
+      if (suspendRendering) return
       const scheduleNextRender = () => {
         if (animationFrameId.current !== null) return
         animationFrameId.current = window.requestAnimationFrame(() => {
@@ -923,6 +991,9 @@ export const Preview = memo(
       const assetImage = assetImageRef.current
       const state = useEditorStore.getState()
       const ctx = canvas?.getContext('2d')
+      const appearanceState = state.cameraCompareMode === 'original'
+        ? { ...state, webcamStyles: { ...state.webcamStyles, backgroundRemovalMode: 'off' as const } }
+        : state
       const primarySource = isEditingImageAsset ? assetImage : video
       if (!canvas || !primarySource || !ctx || !state.videoDimensions.width) {
         if (state.isPlaying) scheduleNextRender()
@@ -930,6 +1001,28 @@ export const Preview = memo(
       }
 
       const mainVideoFrameCount = video?.getVideoPlaybackQuality?.().totalVideoFrames
+      const sceneTime = state.takeModeEnabled || !video ? state.currentTime : toTimelineTime(video.currentTime)
+      const hold = state.assetTimelineEditing ? null : getFreezeFrameSource(
+        state,
+        sceneTime,
+        (time, source) => source === 'screen' ? toScreenSourceTime(time) : toWebcamSourceTime(time),
+      )
+      const holdUrl = toMediaUrl(hold?.path)
+      const heldPreview = hold && holdUrl ? previewFreezeFrame.show(holdUrl, hold.sourceTime, scheduleNextRender) : null
+      const previouslyFailed = canvas.dataset.freezeFrameStatus === 'failed'
+      if (heldPreview) canvas.dataset.freezeFrameStatus = heldPreview.status
+      else if (canvas.dataset.freezeFrameStatus) {
+        delete canvas.dataset.freezeFrameStatus
+        previewFreezeFrame.clear()
+      }
+      const holdFailed = heldPreview?.status === 'failed'
+      if (holdFailed !== previouslyFailed) setFreezeFrameFailed(holdFailed)
+      if (heldPreview?.status === 'pending') {
+        if (state.isPlaying) scheduleNextRender()
+        return
+      }
+      const heldScreen = heldPreview?.source
+      const cursorTime = heldScreen && hold ? hold.frameTime : sceneTime
       const webcamNeedsContinuousRedraw = Boolean(
         state.isWebcamVisible && webcamVideo && webcamVideo.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA,
       )
@@ -943,6 +1036,7 @@ export const Preview = memo(
         state.isPlaying &&
         !isTimelineScrubbing &&
         !state.takeModeEnabled &&
+        !heldScreen &&
         !webcamNeedsContinuousRedraw &&
         mainVideoFrameCount !== undefined &&
         lastRenderedMainVideoFrameCountRef.current === mainVideoFrameCount
@@ -989,6 +1083,7 @@ export const Preview = memo(
           'main',
           previewRenderScale,
         )
+        drawTimelineText(ctx, state.textRegions, state.timelineLanes, sceneTime, canvas.width, canvas.height)
         return
       }
       if (!video) return
@@ -1006,23 +1101,24 @@ export const Preview = memo(
           return takeVideoRefs.current.get(take.id) || null
         }
         const drawTake = (target: HTMLCanvasElement, sourceTime: typeof mapping.primary): boolean => {
-          const source = resolveSource(sourceTime.take)
+          const source = heldScreen || resolveSource(sourceTime.take)
           const targetContext = target.getContext('2d')
           if (!source || !targetContext || source.readyState < 2) return false
           target.width = canvas.width
           target.height = canvas.height
           const isScreen = sourceTime.take.source.kind === 'recording-screen'
-          const takePosition = takePositions.get(sourceTime.take.id)
-          const takeEffects = takePosition
-            ? {
-                zoomRegions: getTakeScopedZoomRegions(state.zoomRegions, sourceTime.take.id),
-                metadata: mapTakeMetadataToComposition(state.metadata, sourceTime.take, takePosition.start),
-              }
-            : { zoomRegions: state.zoomRegions, metadata: [] }
+          const cursorTake = heldScreen ? hold?.take : sourceTime.take
+          const cursorPosition = cursorTake && takePositions.get(cursorTake.id)
+          const takeEffects = {
+            zoomRegions: getTakeScopedZoomRegions(state.zoomRegions, sourceTime.take.id),
+            metadata: cursorTake?.source.kind === 'recording-screen' && cursorPosition
+              ? mapTakeMetadataToComposition(state.metadata, cursorTake, cursorPosition.start)
+              : [],
+          }
           const sceneState = isScreen
-            ? { ...state, ...takeEffects }
+            ? { ...appearanceState, ...takeEffects }
             : {
-                ...state,
+                ...appearanceState,
                 ...takeEffects,
                 isWebcamVisible: false,
                 swapRegions: {},
@@ -1049,6 +1145,7 @@ export const Preview = memo(
             undefined,
             'main',
             previewRenderScale,
+            cursorTime,
           )
           return true
         }
@@ -1104,6 +1201,7 @@ export const Preview = memo(
             ctx.globalAlpha = 1
           }
         }
+        drawTimelineText(ctx, state.textRegions, state.timelineLanes, sceneTime, canvas.width, canvas.height)
         if (state.isPlaying) scheduleNextRender()
         return
       }
@@ -1124,10 +1222,10 @@ export const Preview = memo(
 
       drawScene(
         ctx,
-        state,
-        video,
+        appearanceState,
+        heldScreen || video,
         webcamVideo,
-        toTimelineTime(video.currentTime),
+        sceneTime,
         canvas.width,
         canvas.height,
         bgImages,
@@ -1137,12 +1235,17 @@ export const Preview = memo(
         undefined,
         'main',
         previewRenderScale,
+        cursorTime,
       )
+      drawTimelineText(ctx, state.textRegions, state.timelineLanes, sceneTime, canvas.width, canvas.height)
       lastRenderedMainVideoFrameCountRef.current = mainVideoFrameCount ?? null
       if (state.isPlaying) {
         scheduleNextRender()
       }
-    }, [videoRef, bgImages, isTimelineScrubbing, isEditingImageAsset, toTimelineTime, toWebcamSourceTime])
+    }, [
+      videoRef, bgImages, isTimelineScrubbing, isEditingImageAsset, suspendRendering,
+      toTimelineTime, toScreenSourceTime, toWebcamSourceTime, previewFreezeFrame,
+    ])
 
     useEffect(() => {
       if (!takeModeEnabled || isEditingImageAsset) return
@@ -1202,6 +1305,20 @@ export const Preview = memo(
     }, [renderCanvas])
 
     useEffect(() => {
+      setPersonSegmentationFailed(false)
+      if (!webcamVideoUrl || webcamStyles.backgroundRemovalMode !== 'person' || cameraCompareMode === 'original') return
+      let cancelled = false
+      void preparePersonSegmentation().then(() => {
+        if (!cancelled) renderCanvas()
+      }).catch((error: unknown) => {
+        if (cancelled) return
+        console.warn('[Preview] Could not start webcam background removal:', error)
+        setPersonSegmentationFailed(true)
+      })
+      return () => { cancelled = true }
+    }, [webcamVideoUrl, webcamStyles.backgroundRemovalMode, cameraCompareMode, renderCanvas])
+
+    useEffect(() => {
       if (isPlaying) lastRenderedMainVideoFrameCountRef.current = null
       renderCanvas()
       return () => {
@@ -1232,6 +1349,8 @@ export const Preview = memo(
       cutRegions,
       speedRegions,
       blurRegions,
+      textRegions,
+      freezeFrameRegions,
       swapRegions,
       temporalPropertiesRegions,
       timelineLanes,
@@ -1239,6 +1358,7 @@ export const Preview = memo(
       webcamLayout,
       webcamPosition,
       webcamStyles,
+      cameraCompareMode,
       videoDimensions,
       cursorStyles,
       cursorBitmapsToRender,
@@ -1533,6 +1653,11 @@ export const Preview = memo(
     }, [renderCanvas, toTimelineTime, toWebcamSourceTime, videoRef])
 
     const handleRecordingAudioLoadedMetadata = useCallback(() => {
+      const state = useEditorStore.getState()
+      if (state.takeModeEnabled) {
+        syncTakeCompositionMedia(state.currentTime, state.isPlaying)
+        return
+      }
       const video = videoRef.current
       const recordingAudio = recordingAudioRef.current
       if (video && recordingAudio) {
@@ -1556,6 +1681,7 @@ export const Preview = memo(
       recordingSyncOffsetMs,
       resolveRecordingForTime,
       shouldLimitPreviewAudio,
+      syncTakeCompositionMedia,
       toTimelineTime,
       videoRef,
       volume,
@@ -1618,7 +1744,7 @@ export const Preview = memo(
 
     const handleVideoPlay = useCallback(() => {
       if (takeModeEnabled) return
-      if (isTimelineScrubbing) {
+      if (isTimelineScrubbing || useEditorStore.getState().isPlaybackBlocked) {
         requestMediaPlayback(videoRef.current, false)
         return
       }
@@ -1760,6 +1886,7 @@ export const Preview = memo(
     }
 
     const previewTime = isPlaying ? playbackUiTime : currentTime
+    const activeText = selectedRegionId ? textRegions[selectedRegionId] : undefined
 
     return (
       <div
@@ -1812,6 +1939,19 @@ export const Preview = memo(
               onUpdateRegion={(id, updates) => updateRegion(id, updates)}
             />
           )}
+          {freezeFrameFailed && (
+            <p role="status" className="absolute bottom-2 rounded-md border border-border bg-card px-3 py-2 text-sm text-foreground">
+              Could not load the frozen frame.
+            </p>
+          )}
+          {personSegmentationFailed && (
+            <p role="status" className="absolute bottom-2 rounded-md border border-border bg-card px-3 py-2 text-sm text-foreground">
+              Webcam background removal could not start.
+            </p>
+          )}
+          {videoUrl && !isPlaying && activeText && isRegionActiveAtTime(activeText, previewTime) && (
+            <TextOverlayEditor region={activeText} canvasRef={canvasRef} />
+          )}
           {videoUrl && (
             <FloatingMonitorOverlayEditor
               canvasRef={canvasRef}
@@ -1858,7 +1998,7 @@ export const Preview = memo(
           <audio
             ref={recordingAudioRef}
             crossOrigin="anonymous"
-            src={audioUrl}
+            src={voiceCleanupPreview === 'processed' && processedRecordingAudioUrl ? processedRecordingAudioUrl : audioUrl}
             onLoadedMetadata={handleRecordingAudioLoadedMetadata}
             onError={handleRecordingAudioError}
             style={{ display: 'none' }}

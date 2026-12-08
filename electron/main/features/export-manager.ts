@@ -25,6 +25,7 @@ import { VITE_DEV_SERVER_URL, RENDERER_DIST, PRELOAD_SCRIPT, VITE_PUBLIC } from 
 import { normalizeMediaPath } from '../lib/media-url'
 import { createExportProgressWindow } from '../windows/temporary-windows'
 import { audioVolumeSettingToGain, MAX_AMPLIFIED_AUDIO_GAIN } from '../../../src/lib/audio-volume'
+import { getVoiceCleanupAudioFilter, type VoiceCleanupPreset } from '../lib/voice-cleanup'
 
 const FFMPEG_PATH = getFFmpegPath()
 const EXPORT_PROGRESS_INTERVAL_MS = 300
@@ -722,6 +723,30 @@ const applyAudioSyncOffset = async (
       // ignore cleanup errors
     }
     return sourcePath
+  }
+}
+
+const applyVoiceCleanup = async (
+  sourcePath: string,
+  preset: VoiceCleanupPreset,
+  reduceRumble: boolean,
+  runFFmpeg: RunFFmpeg,
+): Promise<string> => {
+  if (preset === 'off' && !reduceRumble) return sourcePath
+  const tmpDir = fs.mkdtempSync(path.join(app.getPath('temp'), 'recordsaas-voice-cleanup-'))
+  const outPath = path.join(tmpDir, 'microphone-clean.flac')
+  const filters = getVoiceCleanupAudioFilter(preset, reduceRumble)
+  try {
+    await runFFmpeg(['-y', '-i', sourcePath, '-af', filters, '-c:a', 'flac', outPath], 'voice-cleanup:' + preset)
+    return outPath
+  } catch (error) {
+    log.error('[ExportManager] Failed to apply microphone cleanup:', error)
+    try {
+      fs.rmSync(tmpDir, { recursive: true, force: true })
+    } catch {
+      // ignore cleanup errors
+    }
+    throw new Error('Failed to process microphone voice cleanup.')
   }
 }
 
@@ -1558,6 +1583,11 @@ export async function startExport(event: IpcMainInvokeEvent, { projectState, exp
         ? projectStateRecord.isMuted
         : projectStateRecord.recordingMuted === true
     const recordingMuted = recordingMutedSetting || recordingGain <= 0
+    const voiceCleanupPreset =
+      projectStateRecord.voiceCleanupPreset === 'light' || projectStateRecord.voiceCleanupPreset === 'medium'
+        ? projectStateRecord.voiceCleanupPreset
+        : 'off'
+    const voiceCleanupRumbleReduction = projectStateRecord.voiceCleanupRumbleReduction === true
     const systemAudioVolumeSetting =
       typeof projectStateRecord.systemAudioVolume === 'number' && Number.isFinite(projectStateRecord.systemAudioVolume)
         ? projectStateRecord.systemAudioVolume
@@ -1695,6 +1725,16 @@ export async function startExport(event: IpcMainInvokeEvent, { projectState, exp
         processedAudioTempRoots.add(path.dirname(normalizedRecordingPath))
         recordingPath = normalizedRecordingPath
       }
+    }
+    if (recordingPath && (voiceCleanupPreset !== 'off' || voiceCleanupRumbleReduction)) {
+      const cleanedRecordingPath = await applyVoiceCleanup(
+        recordingPath,
+        voiceCleanupPreset,
+        voiceCleanupRumbleReduction,
+        runAuxiliaryFFmpeg,
+      )
+      processedAudioTempRoots.add(path.dirname(cleanedRecordingPath))
+      recordingPath = cleanedRecordingPath
     }
     if (!takeModeEnabled && systemAudioPath && systemAudioCaptureOffsetMs !== 0) {
       const normalizedSystemAudioPath = await applyAudioSyncOffset(

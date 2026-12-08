@@ -10,6 +10,7 @@ import { TemporalPropertiesRegionBlock } from './timeline/TemporalPropertiesRegi
 import { MediaAudioRegionBlock } from './timeline/MediaAudioRegionBlock'
 import { ChangeSoundRegionBlock } from './timeline/ChangeSoundRegionBlock'
 import { FloatingMonitorRegionBlock } from './timeline/FloatingMonitorRegionBlock'
+import { TextOrFreezeRegionBlock } from './timeline/TextOrFreezeRegionBlock'
 import { Playhead } from './timeline/Playhead'
 import { cn } from '../../lib/utils'
 import { ChevronUp, ChevronDown, Trash, DotsVertical, Plus } from '@icons'
@@ -658,6 +659,8 @@ export function Timeline({
     mediaAudioRegions,
     changeSoundRegions,
     floatingMonitorRegions,
+    textRegions,
+    freezeFrameRegions,
   } = useAllRegions()
   const floatingMonitors = useEditorStore((state) => state.floatingMonitors)
 
@@ -672,6 +675,8 @@ export function Timeline({
       ...Object.values(mediaAudioRegions),
       ...Object.values(changeSoundRegions),
       ...Object.values(floatingMonitorRegions),
+      ...Object.values(textRegions),
+      ...Object.values(freezeFrameRegions),
     ]
     if (previewCutRegion) {
       combined.push({ ...previewCutRegion, laneId: previewCutRegion.laneId || fallbackLaneId })
@@ -687,6 +692,8 @@ export function Timeline({
     mediaAudioRegions,
     changeSoundRegions,
     floatingMonitorRegions,
+    textRegions,
+    freezeFrameRegions,
     previewCutRegion,
     fallbackLaneId,
   ])
@@ -703,6 +710,8 @@ export function Timeline({
       mediaAudioRegions,
       changeSoundRegions,
       floatingMonitorRegions,
+      textRegions,
+      freezeFrameRegions,
     ]
     for (const map of maps) {
       for (const region of Object.values(map)) {
@@ -720,6 +729,8 @@ export function Timeline({
     mediaAudioRegions,
     changeSoundRegions,
     floatingMonitorRegions,
+    textRegions,
+    freezeFrameRegions,
   ])
 
   const trackDuration = Math.max(duration + TIMELINE_END_BUFFER_SECONDS, maxRegionEnd)
@@ -736,7 +747,9 @@ export function Timeline({
       temporalPropertiesRegions[dragMovePreview.regionId] ||
       mediaAudioRegions[dragMovePreview.regionId] ||
       changeSoundRegions[dragMovePreview.regionId] ||
-      floatingMonitorRegions[dragMovePreview.regionId]
+      floatingMonitorRegions[dragMovePreview.regionId] ||
+      textRegions[dragMovePreview.regionId] ||
+      freezeFrameRegions[dragMovePreview.regionId]
 
     if (!sourceRegion) return null
 
@@ -757,6 +770,8 @@ export function Timeline({
     mediaAudioRegions,
     changeSoundRegions,
     floatingMonitorRegions,
+    textRegions,
+    freezeFrameRegions,
   ])
 
   const noopRegionMouseDown = useCallback(
@@ -1123,6 +1138,19 @@ export function Timeline({
                         }
                         const onMouseDown = handleRegionMouseDown
 
+                        if (region.type === 'text' || region.type === 'freeze-frame') {
+                          return (
+                            <div key={region.id} className="absolute h-12 top-1/2 -translate-y-1/2" style={regionStyle}>
+                              <TextOrFreezeRegionBlock
+                                region={region}
+                                isSelected={isSelected}
+                                onMouseDown={onMouseDown}
+                                setRef={(element) => regionRefs.current.set(region.id, element)}
+                              />
+                            </div>
+                          )
+                        }
+
                         if (region.type === 'zoom') {
                           return (
                             <div key={region.id} className="absolute inset-y-0" style={regionStyle}>
@@ -1262,6 +1290,18 @@ export function Timeline({
                             zIndex: 180,
                             opacity: 0.96,
                             pointerEvents: 'none',
+                          }
+
+                          if (laneMovePreviewRegion.type === 'text' || laneMovePreviewRegion.type === 'freeze-frame') {
+                            return (
+                              <div className="absolute h-12 top-1/2 -translate-y-1/2" style={previewStyle}>
+                                <TextOrFreezeRegionBlock
+                                  region={laneMovePreviewRegion}
+                                  isSelected={selectedRegionId === laneMovePreviewRegion.id}
+                                  onMouseDown={noopRegionMouseDown}
+                                />
+                              </div>
+                            )
                           }
 
                           if (laneMovePreviewRegion.type === 'zoom') {

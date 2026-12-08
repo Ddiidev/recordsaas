@@ -8,10 +8,12 @@ import {
   Volume3 as MuteVolume,
   MicrophoneOff,
   Clock,
+  AdjustmentsHorizontal,
 } from '@icons'
 import { Collapse } from '../../ui/collapse'
 import { Slider } from '../../ui/slider'
 import { Button } from '../../ui/button'
+import { Switch } from '../../ui/switch'
 import { cn } from '../../../lib/utils'
 import { DEFAULTS } from '../../../lib/constants'
 import { audioVolumeSettingToBoostDb } from '../../../lib/audio-volume'
@@ -119,6 +121,13 @@ export function AudioSettings() {
     updateSystemAudioSettings,
     recordingSyncOffsetMs,
     systemAudioSyncOffsetMs,
+    voiceCleanupPreset,
+    voiceCleanupRumbleReduction,
+    voiceCleanupPreview,
+    voiceCleanupPreviewStatus,
+    setVoiceCleanupPreset,
+    setVoiceCleanupRumbleReduction,
+    setVoiceCleanupPreview,
     setRecordingSyncOffsetMs,
     setSystemAudioSyncOffsetMs,
   } = useEditorStore(
@@ -136,6 +145,13 @@ export function AudioSettings() {
       updateSystemAudioSettings: state.updateSystemAudioSettings,
       recordingSyncOffsetMs: state.recordingSyncOffsetMs,
       systemAudioSyncOffsetMs: state.systemAudioSyncOffsetMs,
+      voiceCleanupPreset: state.voiceCleanupPreset,
+      voiceCleanupRumbleReduction: state.voiceCleanupRumbleReduction,
+      voiceCleanupPreview: state.voiceCleanupPreview,
+      voiceCleanupPreviewStatus: state.voiceCleanupPreviewStatus,
+      setVoiceCleanupPreset: state.setVoiceCleanupPreset,
+      setVoiceCleanupRumbleReduction: state.setVoiceCleanupRumbleReduction,
+      setVoiceCleanupPreview: state.setVoiceCleanupPreview,
       setRecordingSyncOffsetMs: state.setRecordingSyncOffsetMs,
       setSystemAudioSyncOffsetMs: state.setSystemAudioSyncOffsetMs,
     })),
@@ -294,9 +310,59 @@ export function AudioSettings() {
                 </div>
               </Collapse>
             )}
+
+            {audioUrl && (
+              <Collapse
+                title="Voice cleanup"
+                description="Reduce steady microphone noise locally"
+                icon={<AdjustmentsHorizontal className="w-4 h-4 text-primary" />}
+                defaultOpen={false}
+                onReset={() => {
+                  setVoiceCleanupPreset('off')
+                  setVoiceCleanupRumbleReduction(false)
+                }}
+              >
+                <div className="space-y-4 pt-2">
+                  <div className="grid grid-cols-3 gap-1 rounded-md border border-border/60 bg-muted/30 p-1">
+                    {(['off', 'light', 'medium'] as const).map((preset) => (
+                      <Button
+                        key={preset}
+                        size="sm"
+                        variant={voiceCleanupPreset === preset ? 'default' : 'ghost'}
+                        onClick={() => setVoiceCleanupPreset(preset)}
+                        className="h-8 px-2 text-xs capitalize"
+                      >
+                        {preset === 'off' ? 'Off' : preset === 'light' ? 'Light' : 'Medium'}
+                      </Button>
+                    ))}
+                  </div>
+                  <div className="flex items-center justify-between rounded-md border border-sidebar-border bg-sidebar-accent/30 p-3">
+                    <span className="text-sm text-sidebar-foreground">Reduce low rumble</span>
+                    <Switch
+                      checked={voiceCleanupRumbleReduction}
+                      onCheckedChange={setVoiceCleanupRumbleReduction}
+                      aria-label="Reduce low rumble"
+                    />
+                  </div>
+                  <p className="text-xs leading-5 text-muted-foreground">
+                    Processed locally with offline audio filters. The original microphone remains available.
+                  </p>
+                  <div className="grid grid-cols-2 gap-1 rounded-md border border-border/60 bg-muted/30 p-1">
+                    {(['original', 'processed'] as const).map((mode) => (
+                      <Button key={mode} size="sm" variant={voiceCleanupPreview === mode ? 'default' : 'ghost'} onClick={() => setVoiceCleanupPreview(mode)} className="h-8 px-2 text-xs">
+                        {mode === 'original' ? 'Original' : 'Processed'}
+                      </Button>
+                    ))}
+                  </div>
+                  <p className="text-xs text-muted-foreground">
+                    {voiceCleanupPreviewStatus === 'processing' ? 'Preparing processed preview…' : voiceCleanupPreviewStatus === 'ready' ? 'Processed preview ready.' : voiceCleanupPreviewStatus === 'failed' ? 'Processed preview unavailable. Using original.' : 'Preview only; export uses the selected cleanup.'}
+                  </p>
+                </div>
+              </Collapse>
+            )}
+            <SilenceEditor />
           </div>
         )}
-        <SilenceEditor />
       </div>
     </div>
   )

@@ -292,6 +292,52 @@ export interface FloatingMonitorRegion {
   zIndex: number
 }
 
+export interface TextRegionAppearance {
+  fontFamily?: 'system' | 'arial' | 'georgia' | 'courier'
+  fontWeight?: 'regular' | 'semibold' | 'bold'
+  italic?: boolean
+  alignment?: 'left' | 'center' | 'right'
+  opacity?: number
+  outlineColor?: string
+  outlineWidth?: number
+  backgroundOpacity?: number
+  cornerRadius?: number
+  showLeader?: boolean
+  enterAnimation?: 'none' | 'fade' | 'slide' | 'pop' | 'typewriter'
+  exitAnimation?: 'none' | 'fade' | 'slide' | 'pop'
+  loopAnimation?: 'none' | 'pulse' | 'float'
+  enterDuration?: number
+  exitDuration?: number
+  loopDuration?: number
+}
+
+export interface TextRegion extends TextRegionAppearance {
+  id: string
+  type: 'text'
+  laneId: string
+  startTime: number
+  duration: number
+  text: string
+  style: 'text' | 'callout'
+  x: number
+  y: number
+  fontSize: number
+  color: string
+  backgroundColor: string
+  zIndex: number
+}
+
+export interface FreezeFrameRegion {
+  id: string
+  type: 'freeze-frame'
+  laneId: string
+  startTime: number
+  duration: number
+  frameTime: number
+  target: 'main-screen'
+  zIndex: number
+}
+
 export type TimelineRegion =
   | ZoomRegion
   | CutRegion
@@ -302,6 +348,8 @@ export type TimelineRegion =
   | MediaAudioRegion
   | ChangeSoundRegion
   | FloatingMonitorRegion
+  | TextRegion
+  | FreezeFrameRegion
 
 export interface MetaDataItem {
   timestamp: number
@@ -383,6 +431,11 @@ export interface WebcamStyles {
   borderWidth: number
   borderColor: string
   crop: WebcamCrop
+  /** Local webcam background treatment. Person segmentation runs with the bundled offline model. */
+  backgroundRemovalMode?: 'off' | 'chroma-key' | 'person'
+  chromaKeyColor?: string
+  chromaKeyTolerance?: number
+  chromaKeySoftness?: number
 }
 
 export type Dimensions = { width: number; height: number }
@@ -463,6 +516,8 @@ export interface AssetTimelineState {
   swapRegions: Record<string, CameraSwapRegion>
   temporalPropertiesRegions: Record<string, TemporalPropertiesRegion>
   floatingMonitorRegions: Record<string, FloatingMonitorRegion>
+  textRegions: Record<string, TextRegion>
+  freezeFrameRegions: Record<string, FreezeFrameRegion>
   mediaAudioClip: MediaAudioClip | null
   mediaAudioRegions: Record<string, MediaAudioRegion>
   blurDefaults: BlurPresetDefaults
@@ -491,6 +546,8 @@ export interface AssetTimelineEditing {
     audioWaveformVisibility: AudioWaveformVisibility
     volume: number
     isMuted: boolean
+    voiceCleanupPreset: AudioState['voiceCleanupPreset']
+    voiceCleanupRumbleReduction: boolean
     mediaAudioClip: MediaAudioClip | null
     mediaAudioRegions: Record<string, MediaAudioRegion>
     changeSoundRegions: Record<string, ChangeSoundRegion>
@@ -512,6 +569,8 @@ export interface AssetTimelineEditing {
     swapRegions: Record<string, CameraSwapRegion>
     temporalPropertiesRegions: Record<string, TemporalPropertiesRegion>
     floatingMonitorRegions: Record<string, FloatingMonitorRegion>
+    textRegions: Record<string, TextRegion>
+    freezeFrameRegions: Record<string, FreezeFrameRegion>
     cursorStyles: CursorStyles
     isWebcamVisible: boolean
     selectedRegionId: string | null
@@ -635,6 +694,7 @@ export interface ProjectActions {
 
 export interface PlaybackState {
   isPlaying: boolean
+  isPlaybackBlocked: boolean
   currentTime: number
 }
 export interface PlaybackActions {
@@ -642,6 +702,7 @@ export interface PlaybackActions {
   setCurrentTimeThrottled: (time: number) => void
   togglePlay: () => void
   setPlaying: (isPlaying: boolean) => void
+  setPlaybackBlocked: (reason: 'dialog' | 'export', blocked: boolean) => void
   seekToPreviousFrame: () => void
   seekToNextFrame: () => void
   seekBackward: (seconds: number) => void
@@ -669,6 +730,8 @@ export interface TimelineState {
   mediaAudioRegions: Record<string, MediaAudioRegion>
   changeSoundRegions: Record<string, ChangeSoundRegion>
   floatingMonitorRegions: Record<string, FloatingMonitorRegion>
+  textRegions: Record<string, TextRegion>
+  freezeFrameRegions: Record<string, FreezeFrameRegion>
   previewCutRegion: CutRegion | null
   selectedRegionId: string | null
   activeZoomRegionId: string | null
@@ -696,10 +759,13 @@ export interface TimelineActions {
   }) => void
   addChangeSoundRegion: (params?: { startTime?: number; laneId?: string; duration?: number }) => void
   addFloatingMonitorRegion: (monitorId: string, params?: { startTime?: number; laneId?: string }) => void
+  addTextRegion: (params?: Partial<TextRegion>) => void
+  addFreezeFrameRegion: (params?: Partial<FreezeFrameRegion>) => void
   splitMediaAudioRegion: (regionId: string, splitTime: number) => void
   adaptMediaAudioToCuts: (regionId: string) => void
   splitChangeSoundRegion: (regionId: string, splitTime: number) => void
   splitFloatingMonitorRegion: (regionId: string, splitTime: number) => void
+  splitTextOrFreezeRegion: (regionId: string, splitTime: number) => void
   duplicateRegion: (id: string) => void
   updateRegion: (id: string, updates: Partial<TimelineRegion>) => void
   deleteRegion: (id: string) => void
@@ -747,6 +813,7 @@ export interface WebcamActions {
 }
 
 export interface UIState {
+  cameraCompareMode: 'original' | 'processed'
   mode: AppearanceMode
   isPreviewFullScreen: boolean
   cursorThemeName: string
@@ -754,6 +821,7 @@ export interface UIState {
   activeSidePanelTab: SidePanelTab
 }
 export interface UIActions {
+  setCameraCompareMode: (mode: UIState['cameraCompareMode']) => void
   setMode: (mode: AppearanceMode) => void
   initializeSettings: () => Promise<void>
   togglePreviewFullScreen: () => void
@@ -765,12 +833,21 @@ export interface UIActions {
 export interface AudioState {
   volume: number // 0 to 1.5
   isMuted: boolean
+  /** Offline microphone cleanup preset. Legacy projects default to off. */
+  voiceCleanupPreset: 'off' | 'light' | 'medium'
+  voiceCleanupRumbleReduction: boolean
+  voiceCleanupPreview: 'original' | 'processed'
+  voiceCleanupPreviewStatus: 'idle' | 'processing' | 'ready' | 'failed'
 }
 
 export interface AudioActions {
   setVolume: (volume: number) => void
   toggleMute: () => void
   setIsMuted: (isMuted: boolean) => void
+  setVoiceCleanupPreset: (preset: AudioState['voiceCleanupPreset']) => void
+  setVoiceCleanupRumbleReduction: (enabled: boolean) => void
+  setVoiceCleanupPreview: (mode: AudioState['voiceCleanupPreview']) => void
+  setVoiceCleanupPreviewStatus: (status: AudioState['voiceCleanupPreviewStatus']) => void
 }
 
 export type RenderableState = Pick<
@@ -790,6 +867,8 @@ export type RenderableState = Pick<
   | 'swapRegions'
   | 'temporalPropertiesRegions'
   | 'floatingMonitorRegions'
+  | 'textRegions'
+  | 'freezeFrameRegions'
   | 'timelineLanes'
   | 'floatingMonitors'
   | 'metadata'

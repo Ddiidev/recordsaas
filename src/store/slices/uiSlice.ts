@@ -26,6 +26,7 @@ const resolveMode = (mode: AppearanceMode): 'light' | 'dark' => {
 }
 
 export const initialUIState: UIState = {
+  cameraCompareMode: 'processed',
   mode: 'light',
   isPreviewFullScreen: false,
   cursorThemeName: 'default',
@@ -47,6 +48,7 @@ const updateWindowsTitleBar = (mode: AppearanceMode, platform: NodeJS.Platform |
 
 export const createUISlice: Slice<UIState, UIActions> = (set, get) => ({
   ...initialUIState,
+  setCameraCompareMode: (mode) => set((state) => { state.cameraCompareMode = mode }),
   setMode: (mode: AppearanceMode) => {
     set((state) => {
       state.mode = mode

@@ -490,6 +490,8 @@ export const electronAPI = {
     ipcRenderer.invoke('video:get-frame', options),
   getAudioWaveform: (filePath: string): Promise<{ peaks: number[]; peaksPerSecond: number }> =>
     ipcRenderer.invoke('audio:build-waveform', filePath),
+  processVoiceCleanup: (input: { filePath: string; preset: 'off' | 'light' | 'medium'; reduceRumble: boolean }): Promise<{ filePath: string }> =>
+    ipcRenderer.invoke('audio:process-voice-cleanup', input),
 }
 
 // Expose API safely

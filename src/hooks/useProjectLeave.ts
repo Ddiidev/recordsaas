@@ -8,8 +8,10 @@ export const getProjectEdits = (state: EditorState) => [
   state.frameStyles, state.aspectRatio, state.webcamLayout, state.webcamPosition, state.webcamStyles,
   state.isWebcamVisible, state.timelineLanes, state.zoomRegions, state.cutRegions, state.speedRegions,
   state.blurRegions, state.swapRegions, state.temporalPropertiesRegions, state.changeSoundRegions,
+  state.textRegions, state.freezeFrameRegions,
   state.mediaAudioClip, state.mediaAudioRegions, state.floatingMonitors, state.floatingMonitorRegions,
   state.volume, state.isMuted, state.systemAudioVolume, state.systemAudioMuted, state.cursorStyles,
+  state.voiceCleanupPreset, state.voiceCleanupRumbleReduction,
   state.recordingSyncOffsetMs, state.systemAudioSyncOffsetMs, state.webcamSyncOffsetMs,
   state.takeModeEnabled, state.takes, state.takeTransitions, state.assetTimelineEditing,
 ]
