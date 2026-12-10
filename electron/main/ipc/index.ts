@@ -73,6 +73,24 @@ export function registerIpcHandlers() {
   ipcMain.handle('desktop:stop-dshow-preview', desktopHandlers.stopDshowPreview)
   ipcMain.handle('desktop:get-windows-audio-devices', desktopHandlers.getWindowsAudioDevices)
   ipcMain.handle('desktop:get-cursor-scale', desktopHandlers.handleGetCursorScale)
+  ipcMain.handle('desktop:get-font-families', async (event) => {
+    if (event.sender !== appState.editorWin?.webContents || event.senderFrame !== event.sender.mainFrame) {
+      throw new Error('Font enumeration requires the active editor window.')
+    }
+    try {
+      // This request originates when the user opens the font picker.
+      return (await event.sender.executeJavaScript(`
+        (async () => {
+          if (typeof window.queryLocalFonts !== 'function') return []
+          const fonts = await window.queryLocalFonts()
+          return [...new Set(fonts.map((font) => font.family.trim()).filter(Boolean))]
+            .sort((left, right) => left.localeCompare(right, undefined, { sensitivity: 'base' }))
+        })()
+      `, true)) as string[]
+    } catch {
+      return []
+    }
+  })
   ipcMain.on('desktop:set-cursor-scale', desktopHandlers.handleSetCursorScale)
   ipcMain.handle('dialog:showSaveDialog', desktopHandlers.showSaveDialog)
   ipcMain.handle('dialog:showOpenDialog', desktopHandlers.showOpenDialog)

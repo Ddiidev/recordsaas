@@ -2,7 +2,7 @@
 
 import type { TextRegion, TimelineLane } from '../types'
 import { isRegionActiveAtTime, sortRegionsByLanePrecedence } from './timeline-lanes'
-import { getTextAppearance, TEXT_FONTS, TEXT_WEIGHTS } from './timeline-text-style'
+import { getTextAppearance, getTextFontStack, TEXT_WEIGHTS } from './timeline-text-style'
 import { getTextMotion } from './timeline-text-motion'
 
 const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
@@ -16,7 +16,7 @@ export function getTimelineTextLayout(
     height / (lines.length * 1.25 + 0.9),
     Math.max(8, region.fontSize * Math.min(width, height) / 1080),
   )
-  const font = `${appearance.italic ? 'italic ' : ''}${TEXT_WEIGHTS[appearance.fontWeight]} ${fontSize}px ${TEXT_FONTS[appearance.fontFamily]}`
+  const font = `${appearance.italic ? 'italic ' : ''}${TEXT_WEIGHTS[appearance.fontWeight]} ${fontSize}px ${getTextFontStack(appearance.fontFamily)}`
   const lineHeight = fontSize * 1.25
   const padding = fontSize * 0.45
   const maxTextWidth = Math.max(1, width * 0.85 - padding * 2)
@@ -89,7 +89,12 @@ function drawTextRegion(ctx: CanvasRenderingContext2D, region: TextRegion, time:
     const segments = animatedLines[index]
     const visible = segments ? segments.slice(0, remaining).map(({ segment }) => segment).join('') : line
     if (segments) remaining = Math.max(0, remaining - segments.length)
-    if (outlineWidth > 0) ctx.strokeText(visible, textX, centerY + offset, maxTextWidth)
+    if (outlineWidth > 0) {
+      const fillAlpha = ctx.globalAlpha
+      ctx.globalAlpha = fillAlpha * appearance.outlineOpacity
+      ctx.strokeText(visible, textX, centerY + offset, maxTextWidth)
+      ctx.globalAlpha = fillAlpha
+    }
     ctx.fillText(visible, textX, centerY + offset, maxTextWidth)
   })
   ctx.restore()

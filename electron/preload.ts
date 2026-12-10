@@ -459,6 +459,7 @@ export const electronAPI = {
   getPath: (name: 'home' | 'userData' | 'desktop' | 'documents'): Promise<string> =>
     ipcRenderer.invoke('app:getPath', name),
   getCursorThemes: (): Promise<string[]> => ipcRenderer.invoke('desktop:get-cursor-themes'),
+  getFontFamilies: (): Promise<string[]> => ipcRenderer.invoke('desktop:get-font-families'),
   loadCursorTheme: (themeName?: string): Promise<CursorTheme | null> =>
     ipcRenderer.invoke('desktop:load-cursor-theme', themeName),
   mapCursorNameToIDC: (name: string): Promise<string> => ipcRenderer.invoke('desktop:map-cursor-name-to-idc', name),

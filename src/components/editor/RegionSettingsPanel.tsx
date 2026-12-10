@@ -19,7 +19,7 @@ import type {
 } from '../../types'
 import { cn } from '../../lib/utils'
 import { Button } from '../ui/button'
-import { Input } from '../ui/input'
+import { Input, Textarea } from '../ui/input'
 import {
   Camera,
   Scissors,
@@ -180,9 +180,8 @@ function TextSettings({ region }: { region: TextRegion }) {
         ))}
       </div>
       <label className="block space-y-2 text-sm font-medium">
-        <span>Text</span>
-        <textarea
-          className="block min-h-16 w-full resize-y rounded-md border border-border bg-background/50 px-3 py-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        <span className="block">Text</span>
+        <Textarea
           rows={2}
           maxLength={2000}
           value={region.text}

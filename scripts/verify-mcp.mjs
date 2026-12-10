@@ -25,7 +25,8 @@ try {
       js: 'import { createRequire as createMcpVerifyRequire } from "node:module"; const require = createMcpVerifyRequire(import.meta.url);',
     },
   })
-  const phases = process.argv.includes('--typing-zoom') ? ['typing-zoom'] : ['editor', 'restart']
+  const focusedPhases = ['typing-zoom', 'text-appearance'].filter(phase => process.argv.includes(`--${phase}`))
+  const phases = focusedPhases.length ? focusedPhases : ['editor', 'restart']
   for (const phase of phases) {
     await new Promise((resolve, reject) => {
       const child = spawn(electron, [path.join(root, 'dist-electron/verify-mcp.mjs'), sandbox, phase], {

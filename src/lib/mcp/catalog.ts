@@ -6,7 +6,7 @@ import { BLUR_REGION, DEFAULTS, SWAP_REGION, TIMELINE, ZOOM } from '../constants
 import { EASING_MAP } from '../easing'
 import {
   TEXT_APPEARANCE_DEFAULTS, TEXT_EFFECT_MAX, TEXT_EFFECT_MIN, TEXT_ENTRANCES, TEXT_EXITS,
-  TEXT_FONTS, TEXT_LOOPS, TEXT_OUTLINE_MAX, TEXT_RADIUS_MAX, TEXT_SIZE_MAX, TEXT_SIZE_MIN, TEXT_WEIGHTS,
+  TEXT_LOOPS, TEXT_OUTLINE_MAX, TEXT_RADIUS_MAX, TEXT_SIZE_MAX, TEXT_SIZE_MIN, TEXT_WEIGHTS,
 } from '../timeline-text-style'
 
 const nonNegative = z.number().finite().min(0)
@@ -223,13 +223,15 @@ const regionPropertySchemas: Record<string, z.ZodType> = {
       x: unitFraction.optional(),
       y: unitFraction.optional(),
       fontSize: z.number().finite().min(TEXT_SIZE_MIN).max(TEXT_SIZE_MAX).optional(),
-      fontFamily: z.enum(Object.keys(TEXT_FONTS) as [keyof typeof TEXT_FONTS]).optional(),
+      // Accept built-ins and installed OS font family names. Rendering quotes the name safely.
+      fontFamily: z.string().trim().min(1).max(200).optional(),
       fontWeight: z.enum(Object.keys(TEXT_WEIGHTS) as [keyof typeof TEXT_WEIGHTS]).optional(),
       italic: z.boolean().optional(),
       alignment: z.enum(['left', 'center', 'right']).optional(),
       opacity: unitFraction.optional(),
       outlineColor: z.string().optional(),
       outlineWidth: nonNegative.max(TEXT_OUTLINE_MAX).optional(),
+      outlineOpacity: unitFraction.optional(),
       color: z.string().optional(),
       backgroundColor: z.string().optional(),
       backgroundOpacity: unitFraction.optional(),

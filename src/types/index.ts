@@ -299,13 +299,15 @@ export interface FloatingMonitorRegion {
 }
 
 export interface TextRegionAppearance {
-  fontFamily?: 'system' | 'arial' | 'georgia' | 'courier'
+  /** Built-in family key or an installed font family name. */
+  fontFamily?: string
   fontWeight?: 'regular' | 'semibold' | 'bold'
   italic?: boolean
   alignment?: 'left' | 'center' | 'right'
   opacity?: number
   outlineColor?: string
   outlineWidth?: number
+  outlineOpacity?: number
   backgroundOpacity?: number
   cornerRadius?: number
   showLeader?: boolean

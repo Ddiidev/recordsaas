@@ -109,6 +109,129 @@ async function run() {
     return image
   }
 
+  const verifyTextAppearance = async () => {
+    const source = path.join(sandbox, 'text-appearance.mp4')
+    fixture(['-f', 'lavfi', '-i', 'color=c=0x28303a:s=480x270:r=30:d=4', '-c:v', 'libx264', source])
+    await longCommand('project.openVideo', { path: source })
+    await command('frame.background', { type: 'color', color: '#28303a' })
+    await command('frame.update', { padding: 0, shadowBlur: 0, borderWidth: 0 })
+
+    const { id } = await command('region.add', {
+      regionType: 'text', startTime: 0.2, duration: 1.6,
+      properties: {
+        text: 'Zoom Aa mm', fontSize: 140, outlineWidth: 12, outlineColor: '#ff0000',
+        enterAnimation: 'fade', exitAnimation: 'fade', loopAnimation: 'float',
+      },
+    })
+    await waitFor(() => renderer('Boolean(document.querySelector("input[aria-label=Font]"))'), 'Font search is missing')
+    await renderer(`[...document.querySelectorAll('#editor-inspector .collapse-trigger')]
+      .find(button => button.textContent.trim() === 'Animation').click()`)
+
+    const layout = await renderer(`(() => {
+      const input = label => [...document.querySelectorAll('#editor-inspector label')]
+        .find(node => node.textContent.trim() === label)?.control
+      const select = label => document.querySelector('#editor-inspector [aria-label="' + label + '"]')
+      const coordinates = (first, second) => [first, second].map(control => {
+        const rect = control.getBoundingClientRect()
+        return { top: rect.top, height: rect.height }
+      })
+      const style = (element) => {
+        const css = getComputedStyle(element)
+        return [css.borderRadius, css.borderColor, css.backgroundColor, css.paddingInlineStart, css.fontWeight]
+      }
+      return {
+        pairs: [
+          coordinates(select('Font'), input('Font size')),
+          coordinates(select('Entrance'), input('Entrance duration')),
+          coordinates(select('Exit'), input('Exit duration')),
+          coordinates(select('Loop'), input('Loop duration')),
+        ],
+        textStyle: style(document.querySelector('#editor-inspector textarea')),
+        inputStyle: style(input('Font size')),
+      }
+    })()`)
+    for (const [first, second] of layout.pairs) {
+      assert.ok(first.height > 0 && Math.abs(first.height - second.height) <= 1 &&
+        Math.abs(first.top - second.top) <= 1, `Text controls are misaligned: ${JSON.stringify([first, second])}`)
+    }
+    assert.deepEqual(layout.textStyle, layout.inputStyle, 'Textarea does not match the field styles')
+
+    await command('region.update', { id, updates: { enterAnimation: 'none', exitAnimation: 'none', loopAnimation: 'none' } })
+    const originalFont = await previewImage(1)
+    await renderer('document.querySelector("input[aria-label=Font]").focus()')
+    const fontOptions = () => renderer(`[...document.querySelectorAll('[aria-label=Fonts] [role=option]')]
+      .map(option => option.textContent.trim())`)
+    if (process.platform === 'win32') {
+      await waitFor(async () => (await fontOptions()).length > 4, 'Windows font families did not load')
+    }
+    const builtIn = ['System', 'Arial', 'Georgia', 'Courier New']
+    const installed = (await fontOptions()).filter(font => !builtIn.includes(font))
+    const family = ['Times New Roman', 'Consolas', ...installed].find(font => installed.includes(font)) ?? 'Courier New'
+    const fontFamily = family === 'Courier New' ? 'courier' : family
+    await renderer(`(() => {
+      const input = document.querySelector('input[aria-label=Font]')
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, ${JSON.stringify(family.toLowerCase())})
+      input.dispatchEvent(new Event('input', {bubbles:true}))
+    })()`)
+    await waitFor(async () => (await fontOptions())[0] === family, 'Font options did not filter by the search')
+    await renderer(`(() => {
+      const input = document.querySelector('input[aria-label=Font]')
+      input.dispatchEvent(new KeyboardEvent('keydown', {key:'ArrowDown', bubbles:true, cancelable:true}))
+      input.dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', bubbles:true, cancelable:true}))
+    })()`)
+    await waitFor(async () => (await state('regions', { id })).data.fontFamily === fontFamily, 'Font search did not select the family')
+    await renderer('document.querySelector("input[aria-label=Font]").blur()')
+
+    const fullOutline = await previewImage(1)
+    assert.notEqual(fullOutline, originalFont, 'The selected font did not change the preview')
+    const opacitySelector = '[aria-label="Outline opacity"]'
+    assert.equal(await renderer(`document.querySelector(${JSON.stringify(opacitySelector)}).getAttribute('aria-valuenow')`), '100')
+    await renderer(`document.querySelector(${JSON.stringify(opacitySelector)})
+      .dispatchEvent(new KeyboardEvent('keydown', {key:'Home', bubbles:true, cancelable:true}))`)
+    await waitFor(async () => (await state('regions', { id })).data.outlineOpacity === 0, 'Outline slider did not change the opacity')
+    const noOutline = await previewImage(1)
+    assert.notEqual(noOutline, fullOutline, 'Outline opacity did not affect the preview')
+
+    const saved = await longCommand('project.save', { name: 'Text appearance verification' })
+    await longCommand('project.open', { path: path.join(saved.filePath, 'project.rsproj') })
+    const reopened = (await state('regions', { id })).data
+    assert.equal(reopened.fontFamily, fontFamily)
+    assert.equal(reopened.outlineOpacity, 0)
+
+    await command('region.add', {
+      regionType: 'text', startTime: 2, duration: 1.7,
+      properties: { text: reopened.text, fontFamily, fontSize: 140, outlineWidth: 12, outlineColor: '#ff0000', outlineOpacity: 1 },
+    })
+    const outputPath = path.join(sandbox, 'outline-opacity.mp4')
+    assert.equal((await longCommand('export.start', {
+      settings: { format: 'mp4', resolution: '480p', fps: 30, quality: 'medium', adaptiveRender: false }, outputPath,
+    })).success, true)
+    const countPixels = (time) => {
+      const result = spawnSync(getFFmpegPath(), [
+        '-hide_banner', '-loglevel', 'error', '-ss', String(time), '-i', outputPath,
+        '-vf', 'scale=480:270', '-frames:v', '1', '-pix_fmt', 'rgb24', '-threads', '1', '-f', 'rawvideo', '-',
+      ], { windowsHide: true })
+      assert.equal(result.status, 0, result.stderr?.toString())
+      assert.ok(result.stdout.length > 0, 'MP4 did not decode')
+      let red = 0
+      let white = 0
+      for (let i = 0; i < result.stdout.length; i += 3) {
+        const r = result.stdout[i]
+        const g = result.stdout[i + 1]
+        const b = result.stdout[i + 2]
+        if (r > 150 && r - Math.max(g, b) > 90) red++
+        if (Math.min(r, g, b) > 210) white++
+      }
+      return { red, white }
+    }
+    const transparent = countPixels(1)
+    const opaque = countPixels(2.8)
+    assert.ok(opaque.red > 100 && transparent.red < opaque.red / 10,
+      `MP4 did not apply the outline opacity: ${JSON.stringify({ transparent, opaque })}`)
+    assert.ok(transparent.white > 100 && opaque.white > 100, 'Outline opacity affected the visibility of the text fill')
+    console.log(`[verify-mcp] Text field alignment, searchable fonts (${installed.length} local), project save, preview and MP4 outline passed.`)
+  }
+
   const verifyTypingZoom = async () => {
     const { generateTypingZoomRegions, parseTypingZoomFollowStyle, TYPING_ZOOM_MERGE_GAPS } =
       await import('../src/lib/typing-zoom.ts')
@@ -294,10 +417,11 @@ async function run() {
       await manager.configureMcpSettings({ enabled: false })
       assert.equal(manager.getMcpServerStatus().running, false)
       console.log('[verify-mcp] Restart persistence and disable passed.')
-    } else if (phase === 'typing-zoom') {
+    } else if (phase === 'typing-zoom' || phase === 'text-appearance') {
       const status = await manager.configureMcpSettings({ enabled: true, port: await freePort() })
       client = await connect(status.endpoint)
-      await verifyTypingZoom()
+      if (phase === 'typing-zoom') await verifyTypingZoom()
+      else await verifyTextAppearance()
       await client.close()
     } else {
       assert.deepEqual(manager.getMcpSettings(), { enabled: false, port: 32123 })
@@ -464,7 +588,7 @@ async function run() {
       await command('region.update', { id: textOverlay.id, updates: styled })
       const styledRegion = (await state('regions', { id: textOverlay.id })).data
       for (const [key, value] of Object.entries(styled)) assert.equal(styledRegion[key], value, key)
-      await waitFor(() => renderer(`document.querySelector('[aria-label="Font"]')?.textContent.includes('Georgia')`),
+      await waitFor(() => renderer(`document.querySelector('[aria-label="Font"]')?.value === 'Georgia'`),
         'Font did not update in the inspector')
       await renderer(`(() => {
         const input = [...document.querySelectorAll('label')].find(label => label.textContent === 'Font size').control
@@ -1065,6 +1189,7 @@ async function run() {
 
       client = await connect(manager.getMcpServerStatus().endpoint)
       await verifyTypingZoom()
+      await verifyTextAppearance()
       await client.close()
 
 
