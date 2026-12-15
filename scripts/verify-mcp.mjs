@@ -11,6 +11,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const sandbox = await fs.mkdtemp(path.join(os.tmpdir(), 'recordsaas-mcp-'))
 const packageJson = JSON.parse(await fs.readFile(path.join(root, 'package.json'), 'utf8'))
 const externalPackages = ['global-mouse-events', ...Object.keys(packageJson.optionalDependencies || {})]
+const baselineEditor = process.env.RECORDSAAS_PERF_BASELINE_EDITOR
 
 try {
   await build({
@@ -21,16 +22,51 @@ try {
     format: 'esm',
     bundle: true,
     external: ['electron', ...externalPackages],
+    plugins: baselineEditor ? [{
+      name: 'baseline-editor-window',
+      setup(builder) {
+        builder.onLoad({ filter: /[\\/]editor-window\.ts$/ }, async ({ path: file }) => ({
+          contents: await fs.readFile(baselineEditor, 'utf8'),
+          loader: 'ts',
+          resolveDir: path.dirname(file),
+        }))
+      },
+    }] : [],
     banner: {
       js: 'import { createRequire as createMcpVerifyRequire } from "node:module"; const require = createMcpVerifyRequire(import.meta.url);',
     },
   })
-  for (const phase of ['editor', 'restart']) {
+  const focusedPhases = ['typing-zoom', 'text-appearance', 'ui-performance'].filter(phase => process.argv.includes(`--${phase}`))
+  const phases = focusedPhases.length ? focusedPhases : ['editor', 'restart']
+  for (const phase of phases) {
+    let rendererDist
+    if (phase === 'ui-performance') {
+      rendererDist = path.join(sandbox, 'performance-renderer')
+      await fs.mkdir(rendererDist)
+      for (const entry of ['assets', 'saving', 'recordsaas-appicon.png']) {
+        await fs.cp(path.join(root, 'dist', entry), path.join(rendererDist, entry), { recursive: true })
+      }
+      const html = await fs.readFile(path.join(root, 'dist', 'index.html'), 'utf8')
+      const commitCounter = `<script>
+        window.reactCommits = 0;
+        window.__REACT_DEVTOOLS_GLOBAL_HOOK__ = {
+          supportsFiber: true,
+          inject: () => 1,
+          onCommitFiberRoot: () => { window.reactCommits++; }
+        };
+      </script>`
+      await fs.writeFile(path.join(rendererDist, 'index.html'), html.replace('<head>', '<head>' + commitCounter))
+    }
     await new Promise((resolve, reject) => {
       const child = spawn(electron, [path.join(root, 'dist-electron/verify-mcp.mjs'), sandbox, phase], {
         cwd: root,
         windowsHide: true,
         stdio: ['ignore', 'pipe', 'pipe'],
+        env: rendererDist ? {
+          ...process.env,
+          RECORDSAAS_RENDERER_DIST: rendererDist,
+          RECORDSAAS_PERF_BASELINE: baselineEditor ? '1' : '0',
+        } : process.env,
       })
       let output = ''
       child.stdout.on('data', (chunk) => {

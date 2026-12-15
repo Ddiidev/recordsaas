@@ -60,3 +60,30 @@ export class PreviewFreezeFrame {
     video.src = request.url
   }
 }
+
+export class PreviewFreezeFrames {
+  private scope: string | null = null
+  private frames = new Map<string, PreviewFreezeFrame>()
+
+  setScope(scope: string | null) {
+    if (this.scope === scope) return
+    this.clear()
+    this.scope = scope
+  }
+
+  show(url: string, seconds: number, redraw: () => void) {
+    const key = JSON.stringify([url, seconds])
+    let frame = this.frames.get(key)
+    if (!frame) {
+      frame = new PreviewFreezeFrame()
+      this.frames.set(key, frame)
+    }
+    return frame.show(url, seconds, redraw)
+  }
+
+  clear() {
+    this.frames.forEach((frame) => frame.clear())
+    this.frames.clear()
+    this.scope = null
+  }
+}

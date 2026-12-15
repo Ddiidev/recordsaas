@@ -25,7 +25,7 @@ export function PreviewControls({ onSplit, shortcutsEnabled }: { onSplit: () => 
   const { rangeStart, rangeEnd, setRangeMarks } = state
   const [rangeError, setRangeError] = useState('')
   const menuButton = useRef<HTMLButtonElement>(null)
-  const [menuPosition, setMenuPosition] = useState<{ x: number; y: number } | null>(null)
+  const [menuPosition, setMenuPosition] = useState<{ x: number; y: number; anchorX: number } | null>(null)
   const closeMenu = useCallback(() => {
     setMenuPosition(null)
     menuButton.current?.focus()
@@ -91,7 +91,7 @@ export function PreviewControls({ onSplit, shortcutsEnabled }: { onSplit: () => 
     { name: 'Swap camera', icon: Refresh, run: state.addSwapRegion },
     { name: 'Temporal properties', icon: Clock, run: state.addTemporalPropertiesRegion, disabled: !!state.assetTimelineEditing },
     { name: 'Change sound', icon: AdjustmentsHorizontal, run: () => state.addChangeSoundRegion({ startTime: currentTime }) },
-    { name: 'Text and callouts', icon: TextIcon, run: () => state.addTextRegion() },
+    { name: 'Text', icon: TextIcon, run: () => state.addTextRegion() },
     { name: 'Freeze frame', icon: PlayerPause, run: () => state.addFreezeFrameRegion(), disabled: !!state.assetTimelineEditing },
     { name: 'Duplicate region', icon: Copy, run: () => selectedRegionId && state.duplicateRegion(selectedRegionId), disabled: !selectedRegionId },
     { name: 'Delete region', icon: Trash, run: () => selectedRegionId && state.deleteRegion(selectedRegionId), disabled: !selectedRegionId },
@@ -128,8 +128,8 @@ export function PreviewControls({ onSplit, shortcutsEnabled }: { onSplit: () => 
           aria-expanded={menuPosition !== null}
           aria-controls={menuPosition ? 'timeline-actions' : undefined}
           onClick={(event) => {
-            const { left, top } = event.currentTarget.getBoundingClientRect()
-            setMenuPosition({ x: left, y: top - 4 })
+            const { left, top, width } = event.currentTarget.getBoundingClientRect()
+            setMenuPosition({ x: left, y: top - 4, anchorX: left + width / 2 })
           }}
         >
           <DotsVertical className="h-4 w-4" />

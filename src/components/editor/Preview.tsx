@@ -24,8 +24,8 @@ import type { AspectRatio } from '../../types'
 import { SimpleTooltip } from '../ui/tooltip'
 import { drawScene } from '../../lib/renderer'
 import { drawTimelineText } from '../../lib/timeline-text'
-import { getFreezeFrameSource } from '../../lib/freeze-frame'
-import { PreviewFreezeFrame } from '../../lib/preview-freeze-frame'
+import { applyFreezeFrameLayers, getFreezeFrameRegion, getFreezeFrameSource, getFreezeFrameTime } from '../../lib/freeze-frame'
+import { PreviewFreezeFrames } from '../../lib/preview-freeze-frame'
 import { preparePersonSegmentation } from '../../lib/webcam-segmentation'
 import { cn } from '../../lib/utils'
 import { toMediaUrl } from '../../lib/media-url'
@@ -45,6 +45,12 @@ const PLAYBACK_UI_SYNC_INTERVAL_MS = 200
 const WEBCAM_PLAYBACK_RESYNC_DRIFT_SECS = 0.12
 const WEBCAM_SCRUB_RESYNC_DRIFT_SECS = 0.02
 const AUDIO_PLAYBACK_RESYNC_DRIFT_SECS = 0.1
+const AUDIO_START_RESYNC_DRIFT_SECS = 0.02
+const AUDIO_PLAYBACK_DEADBAND_SECS = 0.008
+const AUDIO_MAX_RATE_CORRECTION = 0.06
+const AUDIO_CORRECTION_WINDOW_SECS = 0.5
+const AUDIO_START_WAIT_MS = 160
+const AUDIO_START_PROGRESS_SECS = 0.025
 
 type ResolvedAudioPlayback = {
   isActive: boolean
@@ -125,6 +131,7 @@ const queueMediaSeek = (element: HTMLMediaElement, targetTime: number, maxDrift:
     if (element.seeking) return
 
     try {
+      pendingMediaSeekTargets.delete(element)
       element.currentTime = pendingSeek.targetTime
     } catch {
       handleSeekFailure()
@@ -180,18 +187,30 @@ const syncResolvedAudioElement = (
 ) => {
   if (!element) return
 
-  if (!resolved.isActive) {
+  const targetTime = resolved.sourceTime + timeOffsetSec
+  if (!resolved.isActive || targetTime < 0) {
     requestMediaPlayback(element, false)
-    if (element.readyState > 0) queueMediaSeek(element, 0, 0.001)
+    queueMediaSeek(element, 0, 0.001)
+    return
+  }
+  if (targetTime >= element.duration || (element.ended && targetTime >= element.currentTime)) {
+    requestMediaPlayback(element, false)
     return
   }
 
-  const targetTime = resolved.sourceTime + timeOffsetSec
-  if (element.readyState > 0 && Math.abs(element.currentTime - targetTime) > maxDrift) {
-    queueMediaSeek(element, targetTime, maxDrift)
+  const drift = targetTime - element.currentTime
+  const isRunning = shouldPlay && !element.paused
+  const seekThreshold = isRunning ? maxDrift : Math.min(maxDrift, AUDIO_START_RESYNC_DRIFT_SECS)
+  let targetRate = playbackRate
+  if (Math.abs(drift) > seekThreshold) {
+    queueMediaSeek(element, targetTime, seekThreshold)
+  } else if (isRunning && !element.seeking && Math.abs(drift) > AUDIO_PLAYBACK_DEADBAND_SECS) {
+    // Close small clock differences without interrupting the decoded audio.
+    const adjustment = drift / (AUDIO_CORRECTION_WINDOW_SECS * playbackRate)
+    targetRate *= 1 + Math.max(-AUDIO_MAX_RATE_CORRECTION, Math.min(AUDIO_MAX_RATE_CORRECTION, adjustment))
   }
   setPreviewAudioVolume(element, nextVolume, limitPeaks)
-  element.playbackRate = playbackRate
+  if (element.playbackRate !== targetRate) element.playbackRate = targetRate
 
   requestMediaPlayback(element, shouldPlay)
 }
@@ -296,6 +315,8 @@ export const Preview = memo(
       assetTimelineEditing,
       changeSoundRegions,
       zoomRegions,
+      typingZoomEnabled,
+      typingZoomFollowStyle,
       cutRegions,
       speedRegions,
       blurRegions,
@@ -354,6 +375,8 @@ export const Preview = memo(
         assetTimelineEditing: state.assetTimelineEditing,
         changeSoundRegions: state.changeSoundRegions,
         zoomRegions: state.zoomRegions,
+        typingZoomEnabled: state.typingZoomEnabled,
+        typingZoomFollowStyle: state.typingZoomFollowStyle,
         cutRegions: state.cutRegions,
         speedRegions: state.speedRegions,
         blurRegions: state.blurRegions,
@@ -445,7 +468,7 @@ export const Preview = memo(
     }, [frameStyles.background, temporalPropertiesRegions])
     const [bgImages, setBgImages] = useState<Map<string, HTMLImageElement>>(() => new Map())
     const canvasRef = useRef<HTMLCanvasElement>(null)
-    const previewFreezeFrame = useMemo(() => new PreviewFreezeFrame(), [])
+    const previewFreezeFrame = useMemo(() => new PreviewFreezeFrames(), [])
     const [freezeFrameFailed, setFreezeFrameFailed] = useState(false)
     const [personSegmentationFailed, setPersonSegmentationFailed] = useState(false)
     useEffect(() => () => previewFreezeFrame.clear(), [previewFreezeFrame])
@@ -482,10 +505,9 @@ export const Preview = memo(
         }),
       [floatingMonitors, takes],
     )
-    const animationFrameId = useRef<number | null>(null)
+    const cancelScheduledRenderRef = useRef<(() => void) | null>(null)
     const monitorRenderFrameRef = useRef<number | null>(null)
     const lastUiSyncAtRef = useRef(0)
-    const lastRenderedMainVideoFrameCountRef = useRef<number | null>(null)
     const takePlaybackFrameRef = useRef<number | null>(null)
     const [playbackUiTime, setPlaybackUiTime] = useState(0)
     const [previewStageSize, setPreviewStageSize] = useState({ width: 0, height: 0 })
@@ -606,62 +628,72 @@ export const Preview = memo(
       [mediaAudioClip, mediaAudioRegions, timelineLanes],
     )
 
-    const syncMediaToVideoTime = useCallback(
-      (playbackTime: number, resumePlayback: boolean) => {
-        const video = videoRef.current
-        const webcamVideo = webcamVideoRef.current
-        const recordingAudio = recordingAudioRef.current
-        const systemAudio = systemAudioRef.current
-        const mediaAudio = mediaAudioRef.current
-
-        const webcamMaxDrift = resumePlayback ? WEBCAM_PLAYBACK_RESYNC_DRIFT_SECS : WEBCAM_SCRUB_RESYNC_DRIFT_SECS
-        const audioMaxDrift = resumePlayback ? AUDIO_PLAYBACK_RESYNC_DRIFT_SECS : WEBCAM_SCRUB_RESYNC_DRIFT_SECS
-
-        if (
-          !isTimelineScrubbing &&
-          webcamVideo &&
-          webcamVideo.readyState >= 2 &&
-          !webcamVideo.seeking &&
-          Math.abs(webcamVideo.currentTime - toWebcamSourceTime(playbackTime)) > webcamMaxDrift
-        ) {
-          webcamVideo.currentTime = toWebcamSourceTime(playbackTime)
-        }
-
+    const syncPreviewAudioTracks = useCallback(
+      (playbackTime: number, playbackRate: number, resumePlayback: boolean) => {
         const resolvedRecording = resolveRecordingForTime(playbackTime)
         syncResolvedAudioElement(
-          recordingAudio,
+          recordingAudioRef.current,
           resolvedRecording,
           audioVolumeSettingToGain(volume) * resolvedRecording.volumeMultiplier,
-          video?.playbackRate ?? 1,
+          playbackRate,
           resumePlayback,
-          audioMaxDrift,
+          AUDIO_PLAYBACK_RESYNC_DRIFT_SECS,
           captureSourceOffsetSeconds('recording') + recordingSyncOffsetMs / 1000,
           shouldLimitPreviewAudio,
         )
         const resolvedSystemAudio = resolveSystemAudioForTime(playbackTime)
         syncResolvedAudioElement(
-          systemAudio,
+          systemAudioRef.current,
           resolvedSystemAudio,
           audioVolumeSettingToGain(systemAudioVolume) * resolvedSystemAudio.volumeMultiplier,
-          video?.playbackRate ?? 1,
+          playbackRate,
           resumePlayback,
-          audioMaxDrift,
+          AUDIO_PLAYBACK_RESYNC_DRIFT_SECS,
           captureSourceOffsetSeconds('systemAudio') + systemAudioSyncOffsetMs / 1000,
           shouldLimitPreviewAudio,
         )
 
         const resolvedMedia = resolveMediaForTime(playbackTime)
         syncResolvedAudioElement(
-          mediaAudio,
+          mediaAudioRef.current,
           resolvedMedia,
           resolvedMedia.volumeMultiplier,
-          video?.playbackRate ?? 1,
+          playbackRate,
           resumePlayback,
-          audioMaxDrift,
+          AUDIO_PLAYBACK_RESYNC_DRIFT_SECS,
           0,
           shouldLimitPreviewAudio,
         )
+      },
+      [
+        captureSourceOffsetSeconds, recordingSyncOffsetMs, resolveMediaForTime, resolveRecordingForTime,
+        resolveSystemAudioForTime, shouldLimitPreviewAudio, systemAudioSyncOffsetMs, systemAudioVolume, volume,
+      ],
+    )
 
+    const syncPreviewWebcam = useCallback(
+      (playbackTime: number, playbackRate: number, resumePlayback: boolean) => {
+        const webcamVideo = webcamVideoRef.current
+        if (!webcamVideo || isTimelineScrubbing) return
+        if (!resumePlayback) requestMediaPlayback(webcamVideo, false)
+        webcamVideo.playbackRate = playbackRate
+        if (!webcamVideo.seeking) {
+          const maxDrift = resumePlayback ? WEBCAM_PLAYBACK_RESYNC_DRIFT_SECS : WEBCAM_SCRUB_RESYNC_DRIFT_SECS
+          queueMediaSeek(webcamVideo, toWebcamSourceTime(playbackTime), maxDrift)
+        }
+        if (resumePlayback) requestMediaPlayback(webcamVideo, true)
+      },
+      [isTimelineScrubbing, toWebcamSourceTime],
+    )
+
+    const syncMediaToVideoTime = useCallback(
+      (playbackTime: number, resumePlayback: boolean) => {
+        const video = videoRef.current
+        const playbackRate = video?.playbackRate ?? 1
+        syncPreviewWebcam(playbackTime, playbackRate, resumePlayback && !!video && !video.paused && !video.seeking)
+        syncPreviewAudioTracks(playbackTime, playbackRate, resumePlayback)
+
+        const webcamMaxDrift = resumePlayback ? WEBCAM_PLAYBACK_RESYNC_DRIFT_SECS : WEBCAM_SCRUB_RESYNC_DRIFT_SECS
         const activeInstances = collectFloatingMonitorSourceInstances(
           floatingMonitorRegions,
           floatingMonitors,
@@ -676,23 +708,14 @@ export const Preview = memo(
           const monitorVideo = floatingMonitorVideoRefs.current.get(sourceKey)
           if (!monitorVideo) return
           queueMediaSeek(monitorVideo, sourceTime, webcamMaxDrift)
-          monitorVideo.playbackRate = video?.playbackRate ?? 1
+          monitorVideo.playbackRate = playbackRate
           requestMediaPlayback(monitorVideo, resumePlayback)
         })
       },
       [
-        isTimelineScrubbing,
-        resolveMediaForTime,
-        resolveRecordingForTime,
-        resolveSystemAudioForTime,
-        systemAudioVolume,
-        shouldLimitPreviewAudio,
+        syncPreviewAudioTracks,
+        syncPreviewWebcam,
         videoRef,
-        volume,
-        recordingSyncOffsetMs,
-        systemAudioSyncOffsetMs,
-        captureSourceOffsetSeconds,
-        toWebcamSourceTime,
         floatingMonitors,
         floatingMonitorRegions,
       ],
@@ -981,12 +1004,19 @@ export const Preview = memo(
 
     const renderCanvas = useCallback(() => {
       if (suspendRendering) return
-      const scheduleNextRender = () => {
-        if (animationFrameId.current !== null) return
-        animationFrameId.current = window.requestAnimationFrame(() => {
-          animationFrameId.current = null
+      const scheduleNextRender = (frameSource?: HTMLVideoElement) => {
+        if (cancelScheduledRenderRef.current) return
+        const renderNext = () => {
+          cancelScheduledRenderRef.current = null
           renderCanvas()
-        })
+        }
+        if (frameSource?.requestVideoFrameCallback) {
+          const id = frameSource.requestVideoFrameCallback(renderNext)
+          cancelScheduledRenderRef.current = () => frameSource.cancelVideoFrameCallback(id)
+        } else {
+          const id = window.requestAnimationFrame(renderNext)
+          cancelScheduledRenderRef.current = () => window.cancelAnimationFrame(id)
+        }
       }
       const canvas = canvasRef.current
       const video = videoRef.current
@@ -1003,50 +1033,43 @@ export const Preview = memo(
         return
       }
 
-      const mainVideoFrameCount = video?.getVideoPlaybackQuality?.().totalVideoFrames
       const sceneTime = state.takeModeEnabled || !video ? state.currentTime : toTimelineTime(video.currentTime)
-      const hold = state.assetTimelineEditing ? null : getFreezeFrameSource(
+      const freeze = state.assetTimelineEditing ? null : getFreezeFrameRegion(state, sceneTime)
+      const frozenScene = freeze?.target === 'timeline-segment' ? freeze : null
+      const renderTime = frozenScene ? getFreezeFrameTime(frozenScene, state.duration) : sceneTime
+      const layers = frozenScene?.hiddenLayers
+      const renderState = applyFreezeFrameLayers(appearanceState, layers)
+      const toSourceTime = (time: number, source: 'screen' | 'webcam') =>
+        source === 'screen' ? toScreenSourceTime(time) : toWebcamSourceTime(time)
+      const hold = getFreezeFrameSource(
         state,
-        sceneTime,
-        (time, source) => source === 'screen' ? toScreenSourceTime(time) : toWebcamSourceTime(time),
+        freeze,
+        toSourceTime,
       )
-      const holdUrl = toMediaUrl(hold?.path)
-      const heldPreview = hold && holdUrl ? previewFreezeFrame.show(holdUrl, hold.sourceTime, scheduleNextRender) : null
-      const previouslyFailed = canvas.dataset.freezeFrameStatus === 'failed'
-      if (heldPreview) canvas.dataset.freezeFrameStatus = heldPreview.status
-      else if (canvas.dataset.freezeFrameStatus) {
-        delete canvas.dataset.freezeFrameStatus
-        previewFreezeFrame.clear()
+      previewFreezeFrame.setScope(freeze ? JSON.stringify([freeze.id, freeze.frameTime, freeze.target]) : null)
+      const freezeStatus = new Set<string>()
+      const readFrozenFrame = (path: string | null | undefined, time: number) => {
+        const url = toMediaUrl(path)
+        if (!url) return null
+        const frame = previewFreezeFrame.show(url, time, scheduleNextRender)
+        freezeStatus.add(frame.status)
+        return frame.source
       }
-      const holdFailed = heldPreview?.status === 'failed'
-      if (holdFailed !== previouslyFailed) setFreezeFrameFailed(holdFailed)
-      if (heldPreview?.status === 'pending') {
-        if (state.isPlaying) scheduleNextRender()
-        return
+      const frozenFramesReady = () => {
+        const previouslyFailed = canvas.dataset.freezeFrameStatus === 'failed'
+        const failed = freezeStatus.has('failed')
+        const pending = freezeStatus.has('pending')
+        if (freeze) canvas.dataset.freezeFrameStatus = failed ? 'failed' : pending ? 'pending' : 'ready'
+        else delete canvas.dataset.freezeFrameStatus
+        if (failed !== previouslyFailed) setFreezeFrameFailed(failed)
+        if ((pending || failed) && state.isPlaying) scheduleNextRender()
+        return !pending && (!failed || !frozenScene)
       }
-      const heldScreen = heldPreview?.source
-      const cursorTime = heldScreen && hold ? hold.frameTime : sceneTime
+      const heldScreen = hold ? readFrozenFrame(hold.path, hold.sourceTime) : null
+      const cursorTime = hold && heldScreen ? hold.frameTime : renderTime
       const webcamNeedsContinuousRedraw = Boolean(
         state.isWebcamVisible && webcamVideo && webcamVideo.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA,
       )
-
-      // Canvas work is costly. A 30 fps source can otherwise be composited twice per browser frame.
-      // When the webcam is active, the canvas must keep updating even if the screen
-      // decoder repeats/skips a frame; otherwise the webcam overlay looks frozen.
-      if (
-        !isEditingImageAsset &&
-        video &&
-        state.isPlaying &&
-        !isTimelineScrubbing &&
-        !state.takeModeEnabled &&
-        !heldScreen &&
-        !webcamNeedsContinuousRedraw &&
-        mainVideoFrameCount !== undefined &&
-        lastRenderedMainVideoFrameCountRef.current === mainVideoFrameCount
-      ) {
-        scheduleNextRender()
-        return
-      }
 
       const floatingMonitorSources = Object.fromEntries([
         ...Array.from(floatingMonitorVideoRefs.current.entries())
@@ -1062,6 +1085,15 @@ export const Preview = memo(
             { source: monitorImage, width: monitorImage.naturalWidth, height: monitorImage.naturalHeight },
           ]),
       ])
+      if (frozenScene) {
+        for (const { sourceKey, monitor, sourceTime } of collectFloatingMonitorSourceInstances(
+          renderState.floatingMonitorRegions, renderState.floatingMonitors, renderTime,
+        )) {
+          if (monitor.kind === 'image') continue
+          const frame = readFrozenFrame(monitor.path, sourceTime)
+          if (frame) floatingMonitorSources[sourceKey] = { source: frame, width: frame.videoWidth, height: frame.videoHeight }
+        }
+      }
 
       const previewRenderScale = Math.min(
         1,
@@ -1092,7 +1124,7 @@ export const Preview = memo(
       if (!video) return
 
       if (state.takeModeEnabled && state.takes.length > 0) {
-        const mapping = mapCompositionTimeToTake(state.currentTime, state.takes, state.takeTransitions)
+        const mapping = mapCompositionTimeToTake(renderTime, state.takes, state.takeTransitions)
         if (!mapping) return
         const takePositions = new Map(
           positionTakes(state.takes, state.takeTransitions).map((item) => [item.take.id, item]),
@@ -1108,24 +1140,36 @@ export const Preview = memo(
           return takeVideoRefs.current.get(take.id) || null
         }
         const drawTake = (target: HTMLCanvasElement, sourceTime: typeof mapping.primary, secondary = false): boolean => {
-          const source = heldScreen || resolveSource(sourceTime.take, secondary)
+          const { take, sourceTime: localTime } = sourceTime
+          const isScreen = take.source.kind === 'recording-screen'
+          const isCamera = take.source.kind === 'recording-webcam'
+          const source = frozenScene
+            ? readFrozenFrame(
+              take.source.kind === 'imported-video'
+                ? state.floatingMonitors[take.source.assetId]?.path
+                : isScreen ? state.videoPath : state.webcamVideoPath,
+              isScreen ? toScreenSourceTime(localTime) : isCamera ? toWebcamSourceTime(localTime) : localTime,
+            )
+            : heldScreen || resolveSource(take, secondary)
+          const camera = frozenScene
+            ? (isScreen && !layers?.webcam ? readFrozenFrame(state.webcamVideoPath, toWebcamSourceTime(localTime)) : null)
+            : isScreen ? (secondary ? transitionVideoRefs.current.get('transition:webcam') ?? null : webcamVideo) : null
           const targetContext = target.getContext('2d')
           if (!source || !targetContext || source.readyState < 2) return false
           target.width = canvas.width
           target.height = canvas.height
-          const isScreen = sourceTime.take.source.kind === 'recording-screen'
           const cursorTake = heldScreen ? hold?.take : sourceTime.take
           const cursorPosition = cursorTake && takePositions.get(cursorTake.id)
           const takeEffects = {
-            zoomRegions: getTakeScopedZoomRegions(state.zoomRegions, sourceTime.take.id),
+            zoomRegions: getTakeScopedZoomRegions(renderState.zoomRegions, sourceTime.take.id),
             metadata: cursorTake?.source.kind === 'recording-screen' && cursorPosition
               ? mapTakeMetadataToComposition(state.metadata, cursorTake, cursorPosition.start)
               : [],
           }
           const sceneState = isScreen
-            ? { ...appearanceState, ...takeEffects }
+            ? { ...renderState, ...takeEffects }
             : {
-                ...appearanceState,
+                ...renderState,
                 ...takeEffects,
                 isWebcamVisible: false,
                 swapRegions: {},
@@ -1141,8 +1185,8 @@ export const Preview = memo(
             targetContext,
             sceneState,
             source,
-            isScreen ? (secondary ? transitionVideoRefs.current.get('transition:webcam') ?? null : webcamVideo) : null,
-            state.currentTime,
+            camera,
+            renderTime,
             target.width,
             target.height,
             bgImages,
@@ -1153,6 +1197,7 @@ export const Preview = memo(
             'main',
             previewRenderScale,
             cursorTime,
+            !(isCamera ? layers?.webcam : layers?.screen),
           )
           return true
         }
@@ -1162,18 +1207,19 @@ export const Preview = memo(
         const canvasA = takeCanvasARef.current
         const canvasB = takeCanvasBRef.current
         const hasPrimary = drawTake(canvasA, mapping.primary)
-        if (!hasPrimary) {
+        const hasSecondary = mapping.secondary && mapping.transition && drawTake(canvasB, mapping.secondary, true)
+        if (!frozenFramesReady() || !hasPrimary) {
           if (state.isPlaying) scheduleNextRender()
           return
         }
 
         ctx.clearRect(0, 0, canvas.width, canvas.height)
-        if (!mapping.secondary || !mapping.transition || !drawTake(canvasB, mapping.secondary, true)) {
+        if (!hasSecondary || !mapping.transition) {
           ctx.drawImage(canvasA, 0, 0)
         } else {
           drawTakeTransition(ctx, canvasA, canvasB, mapping.transition, mapping.transitionProgress)
         }
-        drawTimelineText(ctx, state.textRegions, state.timelineLanes, sceneTime, canvas.width, canvas.height)
+        drawTimelineText(ctx, renderState.textRegions, state.timelineLanes, renderTime, canvas.width, canvas.height)
         if (state.isPlaying) scheduleNextRender()
         return
       }
@@ -1184,7 +1230,7 @@ export const Preview = memo(
         const webcamSourceTime = toWebcamSourceTime(timelineTime)
         const drift = Math.abs(webcamVideo.currentTime - webcamSourceTime)
         if (state.isPlaying) {
-          if (webcamVideo.paused && webcamVideo.readyState >= 2) {
+          if (!video.paused && !video.seeking && webcamVideo.paused && webcamVideo.readyState >= 2) {
             requestMediaPlayback(webcamVideo, true)
           }
         } else if (webcamVideo.readyState >= 2 && !webcamVideo.seeking && drift > WEBCAM_SCRUB_RESYNC_DRIFT_SECS) {
@@ -1192,12 +1238,17 @@ export const Preview = memo(
         }
       }
 
+      const screen = frozenScene ? readFrozenFrame(state.videoPath, toScreenSourceTime(renderTime)) : heldScreen || video
+      const camera = frozenScene
+        ? (!layers?.webcam ? readFrozenFrame(state.webcamVideoPath, toWebcamSourceTime(renderTime)) : null)
+        : webcamVideo
+      if (!frozenFramesReady() || !screen) return
       drawScene(
         ctx,
-        appearanceState,
-        heldScreen || video,
-        webcamVideo,
-        sceneTime,
+        renderState,
+        screen,
+        camera,
+        renderTime,
         canvas.width,
         canvas.height,
         bgImages,
@@ -1208,11 +1259,14 @@ export const Preview = memo(
         'main',
         previewRenderScale,
         cursorTime,
+        !layers?.screen,
       )
-      drawTimelineText(ctx, state.textRegions, state.timelineLanes, sceneTime, canvas.width, canvas.height)
-      lastRenderedMainVideoFrameCountRef.current = mainVideoFrameCount ?? null
+      drawTimelineText(ctx, renderState.textRegions, state.timelineLanes, renderTime, canvas.width, canvas.height)
       if (state.isPlaying) {
-        scheduleNextRender()
+        // A held screen and independent video layers can change between screen frames.
+        const followsScreenFrames = !isTimelineScrubbing && !heldScreen &&
+          !webcamNeedsContinuousRedraw && floatingMonitorVideoRefs.current.size === 0
+        scheduleNextRender(followsScreenFrames ? video : undefined)
       }
     }, [
       videoRef, bgImages, isTimelineScrubbing, isEditingImageAsset, suspendRendering,
@@ -1291,13 +1345,10 @@ export const Preview = memo(
     }, [webcamVideoUrl, webcamStyles.backgroundRemovalMode, cameraCompareMode, renderCanvas])
 
     useEffect(() => {
-      if (isPlaying) lastRenderedMainVideoFrameCountRef.current = null
       renderCanvas()
       return () => {
-        if (animationFrameId.current !== null) {
-          cancelAnimationFrame(animationFrameId.current)
-          animationFrameId.current = null
-        }
+        cancelScheduledRenderRef.current?.()
+        cancelScheduledRenderRef.current = null
         if (monitorRenderFrameRef.current !== null) {
           cancelAnimationFrame(monitorRenderFrameRef.current)
           monitorRenderFrameRef.current = null
@@ -1318,6 +1369,8 @@ export const Preview = memo(
       previewRaster.width,
       frameStyles,
       zoomRegions,
+      typingZoomEnabled,
+      typingZoomFollowStyle,
       cutRegions,
       speedRegions,
       blurRegions,
@@ -1360,9 +1413,48 @@ export const Preview = memo(
         return
       }
       if (isPlaying) {
-        requestMediaPlayback(video, true)
-        requestMediaPlayback(webcamVideo, true)
-        syncMediaToVideoTime(toTimelineTime(video.currentTime), true)
+        const startVideo = () => {
+          if (!useEditorStore.getState().isPlaying) return
+          requestMediaPlayback(video, true)
+          syncMediaToVideoTime(toTimelineTime(video.currentTime), !video.seeking)
+        }
+        if (!video.paused || video.seeking) {
+          startVideo()
+          return
+        }
+
+        // The audio element can unpause before its output clock starts advancing.
+        syncPreviewAudioTracks(toTimelineTime(video.currentTime), video.playbackRate, true)
+        const startingAudio = [recordingAudio, systemAudio, mediaAudio].flatMap((element) =>
+          element && !element.paused && !element.muted && element.readyState >= HTMLMediaElement.HAVE_METADATA
+            ? [{ element, startTime: element.currentTime }]
+            : [],
+        )
+        if (startingAudio.length === 0) {
+          startVideo()
+          return
+        }
+
+        let frameId: number
+        const begin = () => {
+          window.clearTimeout(timerId)
+          window.cancelAnimationFrame(frameId)
+          startVideo()
+        }
+        const waitForAudio = () => {
+          const minProgress = AUDIO_START_PROGRESS_SECS * video.playbackRate
+          if (startingAudio.every(({ element, startTime }) => !element.seeking && element.currentTime - startTime >= minProgress)) {
+            begin()
+          } else {
+            frameId = window.requestAnimationFrame(waitForAudio)
+          }
+        }
+        const timerId = window.setTimeout(begin, AUDIO_START_WAIT_MS)
+        frameId = window.requestAnimationFrame(waitForAudio)
+        return () => {
+          window.clearTimeout(timerId)
+          window.cancelAnimationFrame(frameId)
+        }
       } else {
         requestMediaPlayback(video, false)
         requestMediaPlayback(webcamVideo, false)
@@ -1374,7 +1466,7 @@ export const Preview = memo(
         if (systemAudio) systemAudio.playbackRate = 1
         if (mediaAudio) mediaAudio.playbackRate = 1
       }
-    }, [isPlaying, isTimelineScrubbing, syncMediaToVideoTime, takeModeEnabled, toTimelineTime, videoRef])
+    }, [isPlaying, isTimelineScrubbing, syncMediaToVideoTime, syncPreviewAudioTracks, takeModeEnabled, toTimelineTime, videoRef])
 
     useEffect(() => {
       const video = videoRef.current
@@ -1463,11 +1555,7 @@ export const Preview = memo(
       if (!videoRef.current) return
       if (takeModeEnabled) return
       const video = videoRef.current
-      const recordingAudio = recordingAudioRef.current
-      const systemAudio = systemAudioRef.current
-      const mediaAudio = mediaAudioRef.current
       let playbackTime = toTimelineTime(video.currentTime)
-      let shouldPlayAudio = isPlaying
 
       // Handle cut regions without depending on store currentTime updates during playback
       if (isPlaying) {
@@ -1492,52 +1580,13 @@ export const Preview = memo(
         playbackTime = endTrimRegion.startTime
         video.currentTime = toScreenSourceTime(playbackTime)
         requestMediaPlayback(video, false)
-        shouldPlayAudio = false
         syncCurrentTimeToStore(playbackTime, true)
       }
-      if (webcamVideoRef.current) {
-        webcamVideoRef.current.playbackRate = video.playbackRate // Sync webcam speed
-        if (
-          !isPlaying &&
-          Math.abs(webcamVideoRef.current.currentTime - toWebcamSourceTime(playbackTime)) >
-            WEBCAM_SCRUB_RESYNC_DRIFT_SECS
-        ) {
-          webcamVideoRef.current.currentTime = toWebcamSourceTime(playbackTime)
-        }
+      if (!isTimelineScrubbing) {
+        const resumePlayback = isPlaying && !video.paused && !video.seeking
+        syncPreviewWebcam(playbackTime, video.playbackRate, resumePlayback)
+        syncPreviewAudioTracks(playbackTime, video.playbackRate, resumePlayback)
       }
-      const resolvedRecording = resolveRecordingForTime(playbackTime)
-      syncResolvedAudioElement(
-        recordingAudio,
-        resolvedRecording,
-        audioVolumeSettingToGain(volume) * resolvedRecording.volumeMultiplier,
-        video.playbackRate,
-        shouldPlayAudio,
-        0.1,
-        captureSourceOffsetSeconds('recording') + recordingSyncOffsetMs / 1000,
-        shouldLimitPreviewAudio,
-      )
-      const resolvedSystemAudio = resolveSystemAudioForTime(playbackTime)
-      syncResolvedAudioElement(
-        systemAudio,
-        resolvedSystemAudio,
-        audioVolumeSettingToGain(systemAudioVolume) * resolvedSystemAudio.volumeMultiplier,
-        video.playbackRate,
-        shouldPlayAudio,
-        0.1,
-        captureSourceOffsetSeconds('systemAudio') + systemAudioSyncOffsetMs / 1000,
-        shouldLimitPreviewAudio,
-      )
-      const resolvedMedia = resolveMediaForTime(playbackTime)
-      syncResolvedAudioElement(
-        mediaAudio,
-        resolvedMedia,
-        resolvedMedia.volumeMultiplier,
-        video.playbackRate,
-        shouldPlayAudio,
-        0.1,
-        0,
-        shouldLimitPreviewAudio,
-      )
 
       if (isPlaying) {
         const now = performance.now()
@@ -1802,7 +1851,10 @@ export const Preview = memo(
     const handleVideoSeeked = useCallback(() => {
       const video = videoRef.current
       if (!video) return
-      if (takeModeEnabled) return
+      if (takeModeEnabled) {
+        if (!useEditorStore.getState().isPlaying) renderCanvas()
+        return
+      }
 
       const timelineTime = toTimelineTime(video.currentTime)
       setPlaybackUiTime(timelineTime)
@@ -1863,6 +1915,7 @@ export const Preview = memo(
     return (
       <div
         ref={previewContainerRef}
+        data-fullscreen-preview={isPreviewFullScreen ? '' : undefined}
         className={cn(
           'w-full h-full flex flex-col items-center justify-center relative',
           isPreviewFullScreen && isCursorHidden && 'cursor-none',

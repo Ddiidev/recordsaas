@@ -1,3 +1,4 @@
+import { useId } from 'react'
 import type { TextRegion, TextRegionAppearance } from '../../../types'
 import { useEditorStore } from '../../../store/editorStore'
 import {
@@ -10,30 +11,29 @@ import { Input } from '../../ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../../ui/select'
 import { Slider } from '../../ui/slider'
 import { Switch } from '../../ui/switch'
+import { TextFontPicker } from './TextFontPicker'
 
-const FONT_LABELS = { system: 'System', arial: 'Arial', georgia: 'Georgia', courier: 'Courier New' }
-
-function TextOption<T extends string>({ label, value, options, labels, onChange }: {
+function TextOption<T extends string>({ label, value, options, onChange }: {
   label: string
   value: T
   options: readonly T[]
-  labels?: Partial<Record<T, string>>
   onChange: (value: T) => void
 }) {
+  const id = useId()
   return (
-    <label className="block min-w-0 space-y-2 text-sm font-medium">
-      <span>{label}</span>
+    <div className="min-w-0 space-y-2">
+      <label htmlFor={id} className="block text-sm font-medium text-foreground">{label}</label>
       <Select value={value} onValueChange={onChange}>
-        <SelectTrigger aria-label={label} className="h-9"><SelectValue /></SelectTrigger>
+        <SelectTrigger id={id} aria-label={label} className="h-9"><SelectValue /></SelectTrigger>
         <SelectContent>
           {options.map((option) => (
             <SelectItem key={option} value={option}>
-              {labels?.[option] ?? option[0].toUpperCase() + option.slice(1)}
+              {option[0].toUpperCase() + option.slice(1)}
             </SelectItem>
           ))}
         </SelectContent>
       </Select>
-    </label>
+    </div>
   )
 }
 
@@ -90,8 +90,7 @@ export function TextAppearanceSettings({ region }: { region: TextRegion }) {
       <Collapse title="Typography">
         <div className="space-y-4">
           <div className="grid grid-cols-2 gap-3">
-            <TextOption label="Font" value={style.fontFamily} options={['system', 'arial', 'georgia', 'courier']}
-              labels={FONT_LABELS} onChange={(fontFamily) => change({ fontFamily })} />
+            <TextFontPicker value={style.fontFamily} onChange={(fontFamily) => change({ fontFamily })} />
             <TextNumber label="Font size" value={style.fontSize} min={TEXT_SIZE_MIN} max={TEXT_SIZE_MAX} step={1}
               suffix="px" onChange={(fontSize) => change({ fontSize })} />
           </div>
@@ -110,7 +109,12 @@ export function TextAppearanceSettings({ region }: { region: TextRegion }) {
           <Slider label={`Outline · ${style.outlineWidth} px`} min={0} max={TEXT_OUTLINE_MAX} value={style.outlineWidth}
             onChange={(outlineWidth) => change({ outlineWidth })} />
           {style.outlineWidth > 0 && (
-            <ColorPicker label="Outline color" value={style.outlineColor} onChange={(outlineColor) => change({ outlineColor })} />
+            <>
+              <ColorPicker label="Outline color" value={style.outlineColor} onChange={(outlineColor) => change({ outlineColor })} />
+              <Slider label={`Outline opacity · ${Math.round(style.outlineOpacity * 100)}%`}
+                aria-label="Outline opacity" value={style.outlineOpacity * 100}
+                onChange={(value) => change({ outlineOpacity: value / 100 })} />
+            </>
           )}
         </div>
       </Collapse>

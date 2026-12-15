@@ -1,6 +1,7 @@
-import { calculateZoomTransform, findLastMetadataIndex } from './transform'
+import { calculateZoomTransform, findLastMetadataIndex, getActiveZoomRegion } from './transform'
 import { EASING_MAP } from './easing'
 import { DEFAULTS } from './constants'
+import { getVisibleZoomRegions } from './typing-zoom'
 import {
   createLanePrecedenceContext,
   getTopActiveRegionAtTime,
@@ -788,13 +789,14 @@ export const drawScene = (
   monitorSourcePath = 'main',
   previewRenderScale = 1,
   cursorTime = currentTime,
+  showMainScreen = true,
 ): void => {
   if (!state.videoDimensions.width || !state.videoDimensions.height) return
 
   const laneContext = createLanePrecedenceContext(state.timelineLanes)
   const swapRegions = getObjectValuesCached(state.swapRegions)
   const temporalPropertiesRegions = getObjectValuesCached(state.temporalPropertiesRegions)
-  const zoomRegions = getObjectValuesCached(state.zoomRegions)
+  const zoomRegions = getVisibleZoomRegions(state.zoomRegions, state.typingZoomEnabled !== false)
   const blurRegions = getObjectValuesCached(state.blurRegions)
   const floatingMonitorRegions = getObjectValuesCached(state.floatingMonitorRegions)
   const activeBlurRegions =
@@ -928,6 +930,7 @@ export const drawScene = (
       state.metadata,
       state.recordingGeometry || state.videoDimensions,
       { width: frameContentWidth, height: frameContentHeight },
+      state.typingZoomFollowStyle,
     )
     const [originXStr, originYStr] = transformOrigin.split(' ')
     const originPxX = (parseFloat(originXStr) / 100) * frameContentWidth
@@ -1068,7 +1071,7 @@ export const drawScene = (
       )
     : baseMainRectConfig
 
-  const activeZoomRegion = getTopActiveRegionAtTime(zoomRegions, currentTime, laneContext)
+  const activeZoomRegion = getActiveZoomRegion(zoomRegions, currentTime, laneContext)
   const webcamDims = (() => {
     if (webcamDimensions) return webcamDimensions
     if (!webcamVideoElement) return null
@@ -1392,7 +1395,7 @@ export const drawScene = (
   const draws: { zIndex: number; draw: () => void; participant?: SwapParticipant }[] = []
 
   // Base states
-  const desktopSource = screenCache?.canvas
+  const desktopSource = showMainScreen ? screenCache?.canvas : undefined
   const desktopDims = { width: frameContentWidth, height: frameContentHeight }
   const desktopFlipped = false
 

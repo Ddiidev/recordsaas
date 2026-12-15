@@ -1,6 +1,14 @@
 import * as React from 'react'
 import { cn } from '../../lib/utils'
 
+const fieldStyles = cn(
+  'w-full rounded-lg border border-border bg-background/50 px-3 py-2 text-sm font-medium text-foreground',
+  'placeholder:text-muted-foreground/70',
+  'focus:outline-none focus:ring-2 focus:ring-primary/50 focus:border-primary/50',
+  'disabled:cursor-not-allowed disabled:opacity-50',
+  'transition-all duration-200 hover:border-border/80 hover:bg-background/70',
+)
+
 export interface InputProps extends React.InputHTMLAttributes<HTMLInputElement> {
   label?: string
   error?: string
@@ -32,12 +40,8 @@ const Input = React.forwardRef<HTMLInputElement, InputProps>(
             id={inputId}
             type={type}
             className={cn(
-              'flex h-11 w-full rounded-lg border border-border bg-background/50 px-3 py-2 text-sm font-medium text-foreground',
-              'placeholder:text-muted-foreground/70',
-              'focus:outline-none focus:ring-2 focus:ring-primary/50 focus:border-primary/50',
-              'disabled:cursor-not-allowed disabled:opacity-50',
-              'transition-all duration-200',
-              'hover:border-border/80 hover:bg-background/70',
+              fieldStyles,
+              'flex h-11',
               prefix && 'pl-8',
               suffix && 'pr-8',
               error && 'border-destructive focus:border-destructive focus:ring-destructive/50',
@@ -64,4 +68,8 @@ const Input = React.forwardRef<HTMLInputElement, InputProps>(
 
 Input.displayName = 'Input'
 
-export { Input }
+function Textarea({ className, ...props }: React.TextareaHTMLAttributes<HTMLTextAreaElement>) {
+  return <textarea className={cn(fieldStyles, 'block min-h-16 resize-y', className)} {...props} />
+}
+
+export { Input, Textarea }

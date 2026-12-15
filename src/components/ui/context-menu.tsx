@@ -5,7 +5,7 @@ import { cn } from '../../lib/utils'
 interface ContextMenuProps {
   isOpen: boolean
   onClose: () => void
-  position: { x: number; y: number }
+  position: { x: number; y: number; anchorX?: number }
   alignAbove?: boolean
   children: React.ReactNode
   className?: string
@@ -38,26 +38,26 @@ export function ContextMenu({ isOpen, onClose, position, alignAbove = false, chi
     }
   }, [isOpen, onClose])
 
-  // Adjust menu position to prevent overflow
-  React.useEffect(() => {
+  // Place the menu before its entrance animation can paint.
+  React.useLayoutEffect(() => {
     if (!isOpen || !menuRef.current) return
 
     const menu = menuRef.current
-    const rect = menu.getBoundingClientRect()
+    const { offsetWidth: width, offsetHeight: height } = menu
     const viewportWidth = window.innerWidth
     const viewportHeight = window.innerHeight
 
     let adjustedX = position.x
-    let adjustedY = alignAbove ? position.y - rect.height : position.y
+    let adjustedY = alignAbove ? position.y - height : position.y
 
     // Adjust horizontal position
-    if (rect.right > viewportWidth) {
-      adjustedX = viewportWidth - rect.width - 8
+    if (position.x + width > viewportWidth) {
+      adjustedX = viewportWidth - width - 8
     }
 
     // Adjust vertical position
-    if (adjustedY + rect.height > viewportHeight) {
-      adjustedY = viewportHeight - rect.height - 8
+    if (adjustedY + height > viewportHeight) {
+      adjustedY = viewportHeight - height - 8
     }
 
     if (adjustedX < 8) adjustedX = 8
@@ -65,6 +65,9 @@ export function ContextMenu({ isOpen, onClose, position, alignAbove = false, chi
 
     menu.style.left = `${adjustedX}px`
     menu.style.top = `${adjustedY}px`
+    if (alignAbove) {
+      menu.style.transformOrigin = `${(position.anchorX ?? position.x) - adjustedX}px ${position.y - adjustedY}px`
+    }
   }, [alignAbove, isOpen, position])
 
   if (!isOpen) return null
@@ -84,7 +87,9 @@ export function ContextMenu({ isOpen, onClose, position, alignAbove = false, chi
           'fixed min-w-[200px] rounded-lg overflow-hidden',
           'bg-popover/95 text-popover-foreground backdrop-blur-3xl backdrop-saturate-200',
           'border border-border shadow-2xl shadow-black/20 dark:shadow-black/40',
-          'animate-in fade-in-0 zoom-in-95 duration-100',
+          alignAbove
+            ? 'motion-safe:animate-[scaleIn_150ms_ease-out]'
+            : 'animate-in fade-in-0 zoom-in-95 duration-100',
           'ring-1 ring-border/40 ring-inset',
           className,
         )}

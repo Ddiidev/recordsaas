@@ -31,6 +31,8 @@ import { resolveMonitorForAssetTimeline } from '../../lib/floating-monitor'
 import { applyMediaAudioCutAdaptation } from '../../lib/media-audio-cuts'
 import { getUncutRanges } from '../../lib/timeline-edits'
 import { normalizeSwapVisibility, sameSwapParticipant } from '../../lib/swap'
+import { getZoomOrigin } from '../../lib/zoom-origin'
+import { DEFAULT_TIMELINE_TEXT } from '../../lib/timeline-text-style'
 import {
   captureTemporalMainScreenProperties,
   captureTemporalWebcamProperties,
@@ -423,7 +425,7 @@ export const createTimelineSlice: Slice<TimelineState, TimelineActions> = (set, 
     const region: TextRegion = {
       ...params,
       id, type: 'text', laneId: params?.laneId ?? getFallbackLaneId(state.timelineLanes), ...timing,
-      text: params?.text ?? 'Texto na tela', style: params?.style ?? 'text',
+      text: params?.text ?? DEFAULT_TIMELINE_TEXT, style: params?.style ?? 'text',
       x: params?.x ?? 0.5, y: params?.y ?? 0.75, fontSize: params?.fontSize ?? 32,
       color: params?.color ?? '#ffffff', backgroundColor: params?.backgroundColor ?? 'rgba(15, 23, 42, 0.82)', zIndex: 0,
     }
@@ -436,7 +438,8 @@ export const createTimelineSlice: Slice<TimelineState, TimelineActions> = (set, 
     const id = `freeze-frame-${crypto.randomUUID()}`
     const region: FreezeFrameRegion = {
       id, type: 'freeze-frame', laneId: params?.laneId ?? getFallbackLaneId(state.timelineLanes), ...timing,
-      frameTime: Math.max(0, Math.min(params?.frameTime ?? timing.startTime, state.duration)), target: 'main-screen', zIndex: 0,
+      frameTime: Math.max(0, Math.min(params?.frameTime ?? timing.startTime, state.duration)),
+      target: params?.target ?? 'timeline-segment', hiddenLayers: params?.hiddenLayers, zIndex: 0,
     }
     set((draft) => { draft.freezeFrameRegions[id] = region; draft.selectedRegionId = id; recalculateZIndices(draft) })
   },
@@ -457,6 +460,7 @@ export const createTimelineSlice: Slice<TimelineState, TimelineActions> = (set, 
     const newRegion: ZoomRegion = {
       id,
       type: 'zoom',
+      origin: 'manual',
       laneId: preferredLaneId,
       startTime: currentTime,
       duration: ZOOM.DEFAULT_DURATION,
@@ -1114,7 +1118,10 @@ export const createTimelineSlice: Slice<TimelineState, TimelineActions> = (set, 
       const duplicatedId = `${source.type}-${Date.now()}`
       switch (source.type) {
         case 'zoom':
-          state.zoomRegions[duplicatedId] = duplicateTimelineRegion(source, duplicatedId)
+          state.zoomRegions[duplicatedId] = {
+            ...duplicateTimelineRegion(source, duplicatedId),
+            origin: getZoomOrigin(source),
+          }
           break
         case 'cut':
           state.cutRegions[duplicatedId] = duplicateTimelineRegion(source, duplicatedId)
@@ -1316,12 +1323,20 @@ export const createTimelineSlice: Slice<TimelineState, TimelineActions> = (set, 
     set((state) => {
       state.timelineZoom = Math.min(TIMELINE.VIEW_ZOOM.MAX, Math.max(TIMELINE.VIEW_ZOOM.MIN, zoom))
     }),
-  applyAnimationSettingsToAll: ({ transitionDuration, easing, zoomLevel }) => {
+  applyAnimationSettingsToAll: (settings) => {
+    get().applyAnimationSettingsToSelection(Object.keys(get().zoomRegions), settings)
+  },
+  applyAnimationSettingsToSelection: (regionIds, { transitionDuration, easing, zoomLevel }) => {
     set((state) => {
-      Object.values(state.zoomRegions).forEach((region) => {
-        region.transitionDuration = transitionDuration
-        region.easing = easing
-        region.zoomLevel = zoomLevel
+      regionIds.forEach((id) => {
+        const region = state.zoomRegions[id]
+        if (!region) return
+        region.transitionDuration = transitionDuration ?? region.transitionDuration
+        if (transitionDuration !== undefined && region.generatedEffectTransitionDuration !== undefined) {
+          region.generatedEffectTransitionDuration = transitionDuration
+        }
+        region.easing = easing ?? region.easing
+        region.zoomLevel = zoomLevel ?? region.zoomLevel
       })
     })
   },

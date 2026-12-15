@@ -1,5 +1,6 @@
 binaries/linux/ffmpeg
 binaries/windows/ffmpeg.exe
+binaries/windows/recordsaas-text-caret.exe
 
 gemini_files/
 clone.py

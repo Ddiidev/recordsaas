@@ -27,6 +27,7 @@ import { getFFmpegPath, ensureDirectoryExists, getFFmpegSpawnErrorMessage, getBi
 import { PRELOAD_SCRIPT, VITE_PUBLIC } from '../lib/constants'
 import { normalizeMediaPath, toMediaUrl } from '../lib/media-url'
 import { createMouseTracker } from './mouse-tracker'
+import { startTextCaretTracker, type RecordedTextCaretEvent, type TextCaretTracker } from './text-caret-tracker'
 import { getCursorScale, restoreOriginalCursorScale, resetCursorScale } from './cursor-manager'
 import { createEditorWindow, cleanupEditorFiles } from '../windows/editor-window'
 import { createSavingWindow, createSelectionWindow } from '../windows/temporary-windows'
@@ -55,6 +56,13 @@ const normalizeTakeShortcut = (value: unknown): string =>
   typeof value === 'string' && value.trim().length > 0 ? value.trim() : DEFAULT_TAKE_SHORTCUT
 
 const getMonotonicMilliseconds = (): number => performance.now()
+let textCaretTracker: TextCaretTracker | null = null
+
+function stopTextCaretTracking(): RecordedTextCaretEvent[] {
+  const tracker = textCaretTracker
+  textCaretTracker = null
+  return tracker?.stop() ?? []
+}
 
 const TAKE_TOAST_DURATION_MS = 1800
 const TAKE_TOAST_WIDTH = 286
@@ -664,6 +672,7 @@ type ImportedProjectPayload = {
 type RuntimeProjectMetadata = ImportedProjectPayload & {
   platform: NodeJS.Platform
   events: any[]
+  textCaretEvents?: RecordedTextCaretEvent[]
   cursorImages: Record<string, any>
   geometry: RecordingGeometry
   recordingGeometry: RecordingGeometry
@@ -713,6 +722,7 @@ type RecordingOutputOptions = {
   screenFrameTransferFilters?: string[]
   screenFrameTransferMode?: string
   screenCaptureBackend?: string
+  screenCapturePhysicalRect?: PhysicalCaptureRect
   screenEncoderStatus?: ScreenEncoderStatus
   screenCaptureDisplay?: any
 }
@@ -2385,6 +2395,9 @@ async function startActualRecording(
       session.takeRecordingReadyMonotonicMs = captureOriginMonotonicMs
       session.takeLastPtsMonotonicMs = session.takeRecordingReadyMonotonicMs
       appState.recordingStartTime = Date.now()
+      if (outputOptions.screenCapturePhysicalRect) {
+        textCaretTracker = startTextCaretTracker(outputOptions.screenCapturePhysicalRect, recordingGeometry)
+      }
       if (isRecordingTimerEnabled()) {
         showRecordingTimer(appState.recordingStartTime)
         registerRecordingTimerShortcut()
@@ -3033,6 +3046,7 @@ export async function startRecording(options: any) {
         break
       case 'win32': {
         const windowsPhysicalRect = getWindowsPhysicalDisplayRect(targetDisplay)
+        outputOptions.screenCapturePhysicalRect = windowsPhysicalRect
         const candidate = selectWindowsScreenCaptureCandidate(targetDisplay, windowsPhysicalRect, screenFps)
         const encoderDef = getScreenEncoderDefinition(screenEncoderStatus)
         const transfer = resolveWindowsScreenCaptureFrameTransfer(
@@ -3143,6 +3157,7 @@ export async function startRecording(options: any) {
           { x: selectedGeometry.x, y: selectedGeometry.y, width: safeWidth, height: safeHeight },
           containingDisplay,
         )
+        outputOptions.screenCapturePhysicalRect = windowsPhysicalRect
         const candidate = selectWindowsScreenCaptureCandidate(containingDisplay, windowsPhysicalRect, screenFps)
         const encoderDef = getScreenEncoderDefinition(screenEncoderStatus)
         const transfer = resolveWindowsScreenCaptureFrameTransfer(
@@ -3351,7 +3366,7 @@ export async function stopRecording() {
   createSavingWindow()
 
   // Step 1: Wait for FFmpeg and tracker to finish
-  await cleanupAndSave()
+  const recordedTextCaretEvents = await cleanupAndSave()
   log.info('FFmpeg process finished and file is finalized.')
 
   const session = appState.currentRecordingSession
@@ -3389,7 +3404,7 @@ export async function stopRecording() {
   }
 
   // Step 3: Process and save metadata (after video file is complete)
-  await processAndSaveMetadata(session)
+  await processAndSaveMetadata(session, recordedTextCaretEvents)
 
   // Step 4: Validate file
   const isValid = await validateRecordingFiles(session)
@@ -3542,7 +3557,8 @@ function stopFfmpegProcess(ffmpeg: ChildProcessWithoutNullStreams, label: string
   })
 }
 
-async function cleanupAndSave(): Promise<void> {
+async function cleanupAndSave(): Promise<RecordedTextCaretEvent[]> {
+  const recordedTextCaretEvents = stopTextCaretTracking()
   if (appState.mouseTracker) {
     appState.mouseTracker.stop()
     appState.mouseTracker = null
@@ -3569,6 +3585,7 @@ async function cleanupAndSave(): Promise<void> {
       log.error('[SYNC] Failed to measure capture source starts:', error)
     }
   }
+  return recordedTextCaretEvents
 }
 
 /**
@@ -3596,7 +3613,10 @@ function getScaledGeometry(geometry: RecordingGeometry, scaleFactor: number): Re
  * @param session The current recording session.
  * @returns A promise that resolves to true on success, false on failure.
  */
-async function processAndSaveMetadata(session: RecordingSession): Promise<boolean> {
+async function processAndSaveMetadata(
+  session: RecordingSession,
+  recordedTextCaretEvents: RecordedTextCaretEvent[],
+): Promise<boolean> {
   try {
     const provisionalOffsetsMs = session.captureSourceOffsetsMs
     const measuredCapture = resolveMeasuredCaptureOffsets(session)
@@ -3611,6 +3631,11 @@ async function processAndSaveMetadata(session: RecordingSession): Promise<boolea
     }
 
     const captureOriginMonotonicMs = measuredCapture?.originMonotonicMs ?? session.captureOriginMonotonicMs
+    const textCaretEvents = captureOriginMonotonicMs === undefined
+      ? []
+      : recordedTextCaretEvents
+          .filter((event) => event.timestamp >= captureOriginMonotonicMs)
+          .map((event) => ({ ...event, timestamp: event.timestamp - captureOriginMonotonicMs }))
     const captureSourceOffsetsMs = measuredCapture?.offsetsMs ||
       provisionalOffsetsMs || {
         screen: 0,
@@ -3654,6 +3679,7 @@ async function processAndSaveMetadata(session: RecordingSession): Promise<boolea
       captureSourceOffsetsMs,
       cursorImages: Object.fromEntries(appState.runtimeCursorImageMap || []),
       events: finalEvents,
+      textCaretEvents,
       takeModeEnabled: session.takeModeEnabled === true,
       sourceDuration: Math.max(0, (session.takeLastPtsSeconds || 0) - captureSourceOffsetsMs.screen / 1000),
       takeBoundaries: (() => {
@@ -3717,6 +3743,7 @@ export async function cleanupAndDiscard() {
   closeTakeToast()
   unregisterRecordingTimerShortcut()
   closeRecordingTimer()
+  stopTextCaretTracking()
   if (!appState.currentRecordingSession) return
   log.warn('[Cleanup] Discarding current recording session.')
   const sessionToDiscard = { ...appState.currentRecordingSession }
@@ -4137,6 +4164,9 @@ export async function importProjectFromPath(
         ? projectData.metadata
         : []
     const mergedEvents = Array.isArray(canonicalMetadata?.events) ? canonicalMetadata.events : fallbackEvents
+    const textCaretEvents = Array.isArray(canonicalMetadata?.textCaretEvents)
+      ? canonicalMetadata.textCaretEvents
+      : projectData.textCaretEvents
 
     const fallbackCursorImages =
       projectData.cursorImages && typeof projectData.cursorImages === 'object' ? projectData.cursorImages : {}
@@ -4161,6 +4191,7 @@ export async function importProjectFromPath(
             ? projectData.syncOffset
             : 0,
       events: Array.isArray(mergedEvents) ? mergedEvents : [],
+      textCaretEvents: Array.isArray(textCaretEvents) ? textCaretEvents : undefined,
       cursorImages: mergedCursorImages,
       geometry: mergedGeometry,
       recordingGeometry: mergedGeometry,

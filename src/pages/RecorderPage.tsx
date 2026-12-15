@@ -115,10 +115,13 @@ export function RecorderPage() {
     mics,
     windowsAudioDevices,
     isInitializing: areDevicesLoading,
+    isLoadingWindowsAudio,
     reload: reloadDevices,
   } = useDeviceManager()
   const [hasLoadedRecorderSettings, setHasLoadedRecorderSettings] = useState(false)
   const isInitializing = areDevicesLoading || (platform !== null && !hasLoadedRecorderSettings)
+  const isWaitingForSavedAudioDevice =
+    isLoadingWindowsAudio && computerAudioEnabled && selectedComputerAudioId !== 'default'
   const webcamPreviewRef = useRef<HTMLVideoElement>(null)
   const webcamStreamRef = useRef<MediaStream | null>(null)
   const webcamPreviewRequestIdRef = useRef(0)
@@ -239,13 +242,17 @@ export function RecorderPage() {
   useEffect(() => {
     if (!platform) return
 
+    let canceled = false
+    const checkComputerAudio = window.electronAPI.getComputerAudioSupport().catch((error) => {
+      console.warn('Could not check computer audio support:', error)
+      return { supported: false, reason: 'Could not check computer audio support.' }
+    })
     const initialize = async () => {
       try {
         const [
           savedWebcamId,
           savedMicId,
           savedComputerAudioEnabled,
-          computerAudioSupport,
           savedCursorScale,
           savedPreparationCountdown,
           fetchedDisplays,
@@ -255,7 +262,6 @@ export function RecorderPage() {
           window.electronAPI.getSetting<string>('recorder.selectedWebcamId'),
           window.electronAPI.getSetting<string>('recorder.selectedMicId'),
           window.electronAPI.getSetting<boolean>('recorder.computerAudioEnabled'),
-          window.electronAPI.getComputerAudioSupport(),
           window.electronAPI.getSetting<number>('recorder.cursorScale'),
           window.electronAPI.getSetting<number>('recorder.preparationCountdownSeconds'),
           window.electronAPI.getDisplays(),
@@ -263,12 +269,10 @@ export function RecorderPage() {
           window.electronAPI.getSetting<boolean>(TAKE_MODE_SETTING_KEY),
         ])
 
+        if (canceled) return
         setSelectedWebcamId(savedWebcamId || 'none')
         setSelectedMicId(savedMicId || 'none')
         setSelectedComputerAudioId(savedComputerAudioId || 'default')
-        setComputerAudioSupported(computerAudioSupport.supported)
-        setComputerAudioSupportReason(computerAudioSupport.reason || null)
-        setComputerAudioEnabled(computerAudioSupport.supported && savedComputerAudioEnabled === true)
         setTakeModeEnabled(savedTakeModeEnabled === true)
 
         if (typeof savedPreparationCountdown === 'number' && isPreparationCountdownOption(savedPreparationCountdown)) {
@@ -286,11 +290,22 @@ export function RecorderPage() {
         setDisplays(fetchedDisplays)
         const primary = fetchedDisplays.find((d) => d.isPrimary) || fetchedDisplays[0]
         if (primary) setSelectedDisplayId(String(primary.id))
+
+        const applyComputerAudioSupport = checkComputerAudio.then(({ supported, reason }) => {
+          if (canceled) return
+          setComputerAudioSupported(supported)
+          setComputerAudioSupportReason(reason || null)
+          setComputerAudioEnabled(supported && savedComputerAudioEnabled === true)
+        })
+        if (savedComputerAudioEnabled) await applyComputerAudioSupport
       } catch (error) {
         console.error('Failed to initialize recorder settings:', error)
       }
     }
-    void Promise.all([initialize(), loadRecordingProfiles()]).then(() => setHasLoadedRecorderSettings(true))
+    void Promise.all([initialize(), loadRecordingProfiles()]).then(() => {
+      if (!canceled) setHasLoadedRecorderSettings(true)
+    })
+    return () => { canceled = true }
   }, [loadRecordingProfiles, platform]) // Depend on platform to ensure correct logic is applied
 
   // Effect to validate saved settings against available devices after initialization
@@ -304,13 +319,14 @@ export function RecorderPage() {
       setSelectedMicId('none')
     }
     if (
+      !isLoadingWindowsAudio &&
       windowsAudioDevices.length > 0 &&
       selectedComputerAudioId !== 'default' &&
       !windowsAudioDevices.some((d) => d.id === selectedComputerAudioId)
     ) {
       setSelectedComputerAudioId('default')
     }
-  }, [isInitializing, webcams, mics, windowsAudioDevices, selectedWebcamId, selectedMicId, selectedComputerAudioId])
+  }, [isInitializing, isLoadingWindowsAudio, webcams, mics, windowsAudioDevices, selectedWebcamId, selectedMicId, selectedComputerAudioId])
 
   // Effect to manage IPC listeners for recording completion
   useEffect(() => {
@@ -734,10 +750,8 @@ export function RecorderPage() {
     } else {
       setComputerAudioEnabled(true)
       window.electronAPI.setSetting('recorder.computerAudioEnabled', true)
-      if (val !== 'default') {
-        setSelectedComputerAudioId(val)
-        window.electronAPI.setSetting('recorder.selectedComputerAudioId', val)
-      }
+      setSelectedComputerAudioId(val)
+      window.electronAPI.setSetting('recorder.selectedComputerAudioId', val)
     }
   }
 
@@ -866,7 +880,7 @@ export function RecorderPage() {
                   <TooltipTrigger asChild>
                     <Button
                       onClick={handleStart}
-                      disabled={isInitializing || isTestingMicrophone || actionInProgress !== 'none'}
+                      disabled={isInitializing || isWaitingForSavedAudioDevice || isTestingMicrophone || actionInProgress !== 'none'}
                       aria-label="Record Screen"
                       size="sm"
                       className="icon-hover gap-1.5 shadow-lg"
@@ -906,7 +920,7 @@ export function RecorderPage() {
                 size={16}
                 className={cn(
                   'animate-spin text-primary transition-opacity duration-300',
-                  actionInProgress !== 'none' || isInitializing ? 'opacity-100' : 'opacity-0',
+                  actionInProgress !== 'none' || isInitializing || isWaitingForSavedAudioDevice ? 'opacity-100' : 'opacity-0',
                 )}
               />
             </div>
@@ -960,140 +974,148 @@ export function RecorderPage() {
           <div className="recorder-body">
             {/* Sidebar */}
             <div className="recorder-sidebar" style={{ WebkitAppRegion: 'no-drag' }}>
-              {/* Microphone */}
-              <div className="recorder-sidebar-item">
-                <span className="recorder-sidebar-label">Microphone</span>
-                <Select
-                  value={selectedMicId}
-                  onValueChange={handleSelectionChange(setSelectedMicId, 'recorder.selectedMicId')}
-                  onOpenChange={handleToolbarSelectOpenChange('mic')}
-                  disabled={isRecording || actionInProgress !== 'none'}
-                >
-                  <SelectTrigger variant="minimal" className="w-full h-8" aria-label="Select microphone">
-                    <SelectValue asChild>
-                      <div className="flex items-center gap-1.5 text-[11px]">
-                        <IconShell
-                          active={selectedMicId !== 'none'}
-                          disabled={selectedMicId === 'none'}
-                          className="h-5 w-5 shrink-0"
-                        >
-                          {selectedMicId !== 'none' ? (
-                            <IconSwitch regular={Microphone} solid={MicrophoneSolid} active className="h-3 w-3" />
-                          ) : (
-                            <MicrophoneOff size={12} className="text-muted-foreground/70" />
-                          )}
-                        </IconShell>
-                        <span className={cn('truncate', selectedMicId === 'none' && 'text-muted-foreground')}>
-                          {truncateRecorderLabel(mics.find((m) => m.id === selectedMicId)?.name || 'No microphone', 20)}
-                        </span>
-                      </div>
-                    </SelectValue>
-                  </SelectTrigger>
-                  <SelectContent side="right" avoidCollisions>
-                    <SelectItem value="none">No microphone</SelectItem>
-                    {mics.map((m) => (
-                      <SelectItem key={m.id} value={m.id}>
-                        {truncateRecorderLabel(m.name)}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                <MicrophoneTest deviceId={selectedMicId} label={mics.find((mic) => mic.id === selectedMicId)?.name}
-                  disabled={isInitializing || isRecording || actionInProgress !== 'none'}
-                  testing={isTestingMicrophone} onTestingChange={setTestingMicrophone} />
+              {/* Audio */}
+              <div className="recorder-sidebar-section" role="group" aria-label="Audio settings">
+                {/* Microphone */}
+                <div className="recorder-sidebar-item">
+                  <span className="recorder-sidebar-label">Microphone</span>
+                  <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-2 gap-y-1">
+                    <Select
+                      value={selectedMicId}
+                      onValueChange={handleSelectionChange(setSelectedMicId, 'recorder.selectedMicId')}
+                      onOpenChange={handleToolbarSelectOpenChange('mic')}
+                      disabled={isRecording || actionInProgress !== 'none'}
+                    >
+                      <SelectTrigger variant="minimal" className="w-full h-8" aria-label="Select microphone">
+                        <SelectValue asChild>
+                          <div className="flex items-center gap-1.5 text-[11px]">
+                            <IconShell
+                              active={selectedMicId !== 'none'}
+                              disabled={selectedMicId === 'none'}
+                              className="h-5 w-5 shrink-0"
+                            >
+                              {selectedMicId !== 'none' ? (
+                                <IconSwitch regular={Microphone} solid={MicrophoneSolid} active className="h-3 w-3" />
+                              ) : (
+                                <MicrophoneOff size={12} className="text-muted-foreground/70" />
+                              )}
+                            </IconShell>
+                            <span className={cn('truncate', selectedMicId === 'none' && 'text-muted-foreground')}>
+                              {truncateRecorderLabel(mics.find((m) => m.id === selectedMicId)?.name || 'No microphone', 20)}
+                            </span>
+                          </div>
+                        </SelectValue>
+                      </SelectTrigger>
+                      <SelectContent side="right" avoidCollisions>
+                        <SelectItem value="none">No microphone</SelectItem>
+                        {mics.map((m) => (
+                          <SelectItem key={m.id} value={m.id}>
+                            {truncateRecorderLabel(m.name)}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <MicrophoneTest deviceId={selectedMicId} label={mics.find((mic) => mic.id === selectedMicId)?.name}
+                      disabled={isInitializing || isRecording || actionInProgress !== 'none'}
+                      testing={isTestingMicrophone} onTestingChange={setTestingMicrophone} />
+                  </div>
+                </div>
+
+                {/* Computer Audio */}
+                <div className="recorder-sidebar-item">
+                  <span className="recorder-sidebar-label">PC Audio</span>
+                  {!computerAudioSupported ? (
+                    <Tooltip>
+                      <TooltipTrigger asChild>{computerAudioControl}</TooltipTrigger>
+                      <TooltipContent side="right" sideOffset={8} className="px-3 py-1.5 text-xs font-medium rounded-md">
+                        {computerAudioTooltip}
+                      </TooltipContent>
+                    </Tooltip>
+                  ) : (
+                    computerAudioControl
+                  )}
+                </div>
               </div>
 
-              {/* Display */}
-              <div className="recorder-sidebar-item">
-                <span className="recorder-sidebar-label">Display</span>
-                <Select
-                  value={selectedDisplayId}
-                  onValueChange={setSelectedDisplayId}
-                  onOpenChange={handleToolbarSelectOpenChange('display')}
-                  disabled={source !== 'fullscreen' || isRecording || actionInProgress !== 'none'}
-                >
-                  <SelectTrigger variant="minimal" className="w-full h-8" aria-label="Select display">
-                    <SelectValue asChild>
-                      <div className="flex items-center gap-1.5 text-[11px]">
-                        <IconShell active className="h-5 w-5 shrink-0">
-                          <DeviceDesktop size={12} />
-                        </IconShell>
-                        <span className="truncate">
-                          {truncateRecorderLabel(
-                            displays.find((d) => String(d.id) === selectedDisplayId)?.name ||
-                              (source === 'area' ? 'Screen region' : isInitializing ? 'Detecting displays…' : 'No display selected'),
-                            20,
-                          )}
-                        </span>
-                      </div>
-                    </SelectValue>
-                  </SelectTrigger>
-                  <SelectContent side="right" avoidCollisions>
-                    {displays.map((d) => (
-                      <SelectItem key={d.id} value={String(d.id)}>
-                        {truncateRecorderLabel(d.name)}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
+              <div className="recorder-sidebar-section" role="group" aria-label="Video settings">
+                {/* Display */}
+                <div className="recorder-sidebar-item">
+                  <span className="recorder-sidebar-label">Display</span>
+                  <Select
+                    value={selectedDisplayId}
+                    onValueChange={setSelectedDisplayId}
+                    onOpenChange={handleToolbarSelectOpenChange('display')}
+                    disabled={source !== 'fullscreen' || isRecording || actionInProgress !== 'none'}
+                  >
+                    <SelectTrigger variant="minimal" className="w-full h-8" aria-label="Select display">
+                      <SelectValue asChild>
+                        <div className="flex items-center gap-1.5 text-[11px]">
+                          <IconShell active className="h-5 w-5 shrink-0">
+                            <DeviceDesktop size={12} />
+                          </IconShell>
+                          <span className="truncate">
+                            {truncateRecorderLabel(
+                              displays.find((d) => String(d.id) === selectedDisplayId)?.name ||
+                                (source === 'area' ? 'Screen region' : isInitializing ? 'Detecting displays…' : 'No display selected'),
+                              20,
+                            )}
+                          </span>
+                        </div>
+                      </SelectValue>
+                    </SelectTrigger>
+                    <SelectContent side="right" avoidCollisions>
+                      {displays.map((d) => (
+                        <SelectItem key={d.id} value={String(d.id)}>
+                          {truncateRecorderLabel(d.name)}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
 
-              {/* Webcam */}
-              <div className="recorder-sidebar-item">
-                <span className="recorder-sidebar-label">Webcam</span>
-                <Select
-                  value={selectedWebcamId}
-                  onValueChange={handleSelectionChange(setSelectedWebcamId, 'recorder.selectedWebcamId')}
-                  onOpenChange={handleToolbarSelectOpenChange('webcam')}
-                  disabled={isRecording || actionInProgress !== 'none'}
-                >
-                  <SelectTrigger variant="minimal" className="w-full h-8" aria-label="Select webcam">
-                    <SelectValue asChild>
-                      <div className="flex items-center gap-1.5 text-[11px]">
-                        <IconShell
-                          active={selectedWebcamId !== 'none'}
-                          disabled={selectedWebcamId === 'none'}
-                          className="h-5 w-5 shrink-0"
-                        >
-                          {selectedWebcamId !== 'none' ? (
-                            <IconSwitch regular={DeviceComputerCamera} solid={CameraSolid} active className="h-3 w-3" />
-                          ) : (
-                            <DeviceComputerCameraOff size={12} className="text-muted-foreground/70" />
-                          )}
-                        </IconShell>
-                        <span className={cn('truncate', selectedWebcamId === 'none' && 'text-muted-foreground')}>
-                          {truncateRecorderLabel(
-                            webcams.find((w) => w.id === selectedWebcamId)?.name || 'No webcam',
-                            20,
-                          )}
-                        </span>
-                      </div>
-                    </SelectValue>
-                  </SelectTrigger>
-                  <SelectContent side="right" avoidCollisions>
-                    <SelectItem value="none">No webcam</SelectItem>
-                    {webcams.map((c) => (
-                      <SelectItem key={c.id} value={c.id}>
-                        {truncateRecorderLabel(c.name)}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
+                {/* Webcam */}
+                <div className="recorder-sidebar-item">
+                  <span className="recorder-sidebar-label">Webcam</span>
+                  <Select
+                    value={selectedWebcamId}
+                    onValueChange={handleSelectionChange(setSelectedWebcamId, 'recorder.selectedWebcamId')}
+                    onOpenChange={handleToolbarSelectOpenChange('webcam')}
+                    disabled={isRecording || actionInProgress !== 'none'}
+                  >
+                    <SelectTrigger variant="minimal" className="w-full h-8" aria-label="Select webcam">
+                      <SelectValue asChild>
+                        <div className="flex items-center gap-1.5 text-[11px]">
+                          <IconShell
+                            active={selectedWebcamId !== 'none'}
+                            disabled={selectedWebcamId === 'none'}
+                            className="h-5 w-5 shrink-0"
+                          >
+                            {selectedWebcamId !== 'none' ? (
+                              <IconSwitch regular={DeviceComputerCamera} solid={CameraSolid} active className="h-3 w-3" />
+                            ) : (
+                              <DeviceComputerCameraOff size={12} className="text-muted-foreground/70" />
+                            )}
+                          </IconShell>
+                          <span className={cn('truncate', selectedWebcamId === 'none' && 'text-muted-foreground')}>
+                            {truncateRecorderLabel(
+                              webcams.find((w) => w.id === selectedWebcamId)?.name || 'No webcam',
+                              20,
+                            )}
+                          </span>
+                        </div>
+                      </SelectValue>
+                    </SelectTrigger>
+                    <SelectContent side="right" avoidCollisions>
+                      <SelectItem value="none">No webcam</SelectItem>
+                      {webcams.map((c) => (
+                        <SelectItem key={c.id} value={c.id}>
+                          {truncateRecorderLabel(c.name)}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
 
-              {/* Computer Audio */}
-              <div className="recorder-sidebar-item">
-                <span className="recorder-sidebar-label">PC Audio</span>
-                {!computerAudioSupported ? (
-                  <Tooltip>
-                    <TooltipTrigger asChild>{computerAudioControl}</TooltipTrigger>
-                    <TooltipContent side="right" sideOffset={8} className="px-3 py-1.5 text-xs font-medium rounded-md">
-                      {computerAudioTooltip}
-                    </TooltipContent>
-                  </Tooltip>
-                ) : (
-                  computerAudioControl
-                )}
               </div>
 
               {/* Recording Profile */}
@@ -1128,8 +1150,9 @@ export function RecorderPage() {
                   </SelectContent>
                 </Select>
               </div>
+              <div className="my-1 border-t border-border/60" role="separator" />
 
-              {/* Version */}
+              {/* Take Mode */}
               <div className="recorder-sidebar-item">
                 <span className="recorder-sidebar-label">Take Mode</span>
                 <div className="flex h-8 items-center gap-2 rounded-md border border-border bg-card px-2">
