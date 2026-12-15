@@ -86,7 +86,7 @@ export function createEditorWindow(
     }
   }
 
-  appState.editorWin = new BrowserWindow({
+  const editorWindow = new BrowserWindow({
     icon: path.join(process.env.VITE_PUBLIC!, 'recordsaas-appicon.png'),
     autoHideMenuBar: true,
     ...bounds,
@@ -101,6 +101,16 @@ export function createEditorWindow(
       webSecurity: !VITE_DEV_SERVER_URL,
     },
   })
+  appState.editorWin = editorWindow
+
+  let editorWindowShown = false
+  const showEditorWindow = () => {
+    if (editorWindowShown || editorWindow.isDestroyed()) return
+    editorWindowShown = true
+    editorWindow.maximize()
+    editorWindow.show()
+  }
+  editorWindow.once('ready-to-show', showEditorWindow)
 
   const sendProjectPayload = (reason: string) => {
     const editorWin = appState.editorWin
@@ -113,6 +123,7 @@ export function createEditorWindow(
     if (event.sender !== appState.editorWin?.webContents) return
     log.info('[EditorWindow] Received editor:ready-for-project.')
     sendProjectPayload('renderer-ready')
+    showEditorWindow()
   }
 
   ipcMain.on('editor:ready-for-project', handleEditorReadyForProject)
@@ -128,8 +139,9 @@ export function createEditorWindow(
     log.error(`[EditorWindow] Preload failed: ${preloadPath}`, error)
   })
 
-  appState.editorWin.webContents.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL) => {
+  appState.editorWin.webContents.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
     log.error(`[EditorWindow] Failed to load ${validatedURL}: ${errorCode} ${errorDescription}`)
+    if (isMainFrame && errorCode !== -3) showEditorWindow()
   })
 
   appState.editorWin.webContents.on('render-process-gone', (_event, details) => {
@@ -159,8 +171,6 @@ export function createEditorWindow(
   appState.editorWin.on('unmaximize', () => {
     appState.editorWin?.webContents.send('window:state-changed', { isMaximized: false })
   })
-
-  appState.editorWin.maximize()
 
   // Cleanup orphaned recordings
   cleanupOrphanedRecordings()
@@ -196,14 +206,14 @@ export function createEditorWindow(
     appState.editorWin = null
   })
 
-  appState.editorWin.show()
-
   const editorUrl = VITE_DEV_SERVER_URL
     ? `${VITE_DEV_SERVER_URL}#editor`
     : formatUrl({ pathname: path.join(RENDERER_DIST, 'index.html'), protocol: 'file:', slashes: true, hash: 'editor' })
 
   log.info(`[EditorWindow] Loading URL: ${editorUrl}`)
-  appState.editorWin.loadURL(editorUrl)
+  void appState.editorWin.loadURL(editorUrl).catch((error) => {
+    log.error('[EditorWindow] Could not open editor URL:', error)
+  })
 
   appState.editorWin.webContents.on('did-finish-load', () => {
     log.info('[EditorWindow] Finished loading. Waiting for renderer project-ready handshake.')

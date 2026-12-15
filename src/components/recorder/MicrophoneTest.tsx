@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Microphone, Square } from '@icons'
 import { Button } from '../ui/button'
+import { SimpleTooltip } from '../ui/tooltip'
 
 const normalizedLabel = (label: string) => label.trim().toLocaleLowerCase()
 
@@ -76,29 +77,30 @@ export function MicrophoneTest({ deviceId, label, disabled, testing, onTestingCh
 
   if (!label || disabled) return null
   return (
-    <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
-      <Button
-        size="sm"
-        variant="toolbar"
-        className="icon-hover gap-1.5"
-        aria-pressed={testing}
-        onClick={() => {
-          setError('')
-          setLevel(0)
-          onTestingChange(!testing)
-        }}
-      >
-        {testing ? <Square className="h-4 w-4" /> : <Microphone className="h-4 w-4" />}
-        {testing ? 'Stop mic test' : 'Test microphone'}
-      </Button>
+    <>
+      <SimpleTooltip content={testing ? 'Stop the microphone test' : 'Check the input level of the selected microphone'}>
+        <Button
+          size="icon"
+          variant="toolbar"
+          className="icon-hover h-8 w-8 shrink-0"
+          aria-label={testing ? 'Stop microphone test' : 'Test microphone'}
+          aria-pressed={testing}
+          onClick={() => {
+            setError('')
+            setLevel(0)
+            onTestingChange(!testing)
+          }}
+        >
+          {testing ? <Square className="h-4 w-4" /> : <Microphone className="h-4 w-4" />}
+        </Button>
+      </SimpleTooltip>
       {testing && (
         <div role="meter" aria-label="Microphone level" aria-valuemin={0} aria-valuemax={100} aria-valuenow={level}
-          className="h-2 min-w-16 flex-1 overflow-hidden rounded-full border border-border/50 bg-muted">
+          className="col-start-1 h-1.5 w-full overflow-hidden rounded-full border border-border/50 bg-muted">
           <div className="h-full rounded-full bg-primary" style={{ width: `${level}%` }} />
         </div>
       )}
-      {testing && <p className="basis-full text-xs text-muted-foreground">Stop the test before recording.</p>}
-      {error && <p className="basis-full text-xs text-destructive" role="status">{error}</p>}
-    </div>
+      {error && <p className="col-span-2 text-xs text-destructive" role="status">{error}</p>}
+    </>
   )
 }

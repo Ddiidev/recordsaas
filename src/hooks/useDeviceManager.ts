@@ -25,29 +25,32 @@ export const useDeviceManager = () => {
   const [mics, setMics] = useState<Device[]>([])
   const [windowsAudioDevices, setWindowsAudioDevices] = useState<{ id: string; name: string; isDefault: boolean }[]>([])
   const [isInitializing, setIsInitializing] = useState(true)
+  const [isLoadingWindowsAudio, setIsLoadingWindowsAudio] = useState(false)
   const loading = useRef(false)
 
   const loadAll = useCallback(async () => {
     if (loading.current) return
     loading.current = true
     setIsInitializing(true)
+    let windowsAudioProbe: Promise<void> | undefined
 
     try {
       const currentPlatform = await window.electronAPI.getPlatform()
       setPlatform(currentPlatform)
 
       if (currentPlatform === 'win32') {
-        const [{ video, audio }, outputs] = await Promise.all([
-          window.electronAPI.getDshowDevices(),
-          window.electronAPI.getWindowsAudioDevices(),
-        ])
+        setIsLoadingWindowsAudio(true)
+        windowsAudioProbe = window.electronAPI.getWindowsAudioDevices()
+          .then(setWindowsAudioDevices)
+          .catch((error) => console.warn('Could not load Windows audio devices:', error))
+          .finally(() => setIsLoadingWindowsAudio(false))
+        const { video, audio } = await window.electronAPI.getDshowDevices()
         const toDevice = ({ alternativeName, name }: { alternativeName: string; name: string }) => ({
           id: alternativeName,
           name,
         })
         setWebcams(video.map(toDevice))
         setMics(audio.map(toDevice))
-        setWindowsAudioDevices(outputs)
       } else {
         const [video, audio] = await Promise.all([fetchBrowserDevices('videoinput'), fetchBrowserDevices('audioinput')])
         setWebcams(video)
@@ -56,8 +59,9 @@ export const useDeviceManager = () => {
     } catch (error) {
       console.error('Failed to load devices:', error)
     } finally {
-      loading.current = false
       setIsInitializing(false)
+      await windowsAudioProbe
+      loading.current = false
     }
   }, [])
 
@@ -65,5 +69,5 @@ export const useDeviceManager = () => {
     void loadAll()
   }, [loadAll])
 
-  return { platform, webcams, mics, windowsAudioDevices, isInitializing, reload: loadAll }
+  return { platform, webcams, mics, windowsAudioDevices, isInitializing, isLoadingWindowsAudio, reload: loadAll }
 }
