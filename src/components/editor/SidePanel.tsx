@@ -99,7 +99,10 @@ function FrameSettingsPanel() {
   )
 }
 
-export function SidePanel() {
+export function SidePanel({ selectedZoomIds, onClearZoomSelection }: {
+  selectedZoomIds: readonly string[]
+  onClearZoomSelection: () => void
+}) {
   const transitionBoundary = useEditorStore((state) => {
     const boundary = state.selectedTransition
     if (!boundary || !state.takeModeEnabled || state.assetTimelineEditing) return null
@@ -186,10 +189,10 @@ export function SidePanel() {
 
   // Auto switch to 'general' tab when a region is selected
   useEffect(() => {
-    if (selectedRegion || selectedTakeId) {
+    if (selectedRegion || selectedTakeId || selectedZoomIds.length) {
       setActiveSidePanelTab('general')
     }
-  }, [selectedRegion, selectedTakeId, setActiveSidePanelTab])
+  }, [selectedRegion, selectedTakeId, selectedZoomIds, setActiveSidePanelTab])
 
   useEffect(() => {
     if (assetTimelineEditing && (activeSidePanelTab === 'camera' || activeSidePanelTab === 'audio')) {
@@ -207,10 +210,11 @@ export function SidePanel() {
         setSelectedRegionId(null)
       }
       if (event.key === 'Escape' && selectedTakeId) selectTake(null)
+      if (event.key === 'Escape' && !event.defaultPrevented && selectedZoomIds.length) onClearZoomSelection()
     }
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [selectTake, selectedRegionId, selectedTakeId, setSelectedRegionId, transitionBoundary])
+  }, [selectTake, selectedRegionId, selectedTakeId, setSelectedRegionId, transitionBoundary, selectedZoomIds, onClearZoomSelection])
 
   return (
     <div className="h-full flex">
@@ -299,7 +303,9 @@ export function SidePanel() {
         {/* Render all panels but only show the active one.
             This prevents unmounting and preserves the internal state of components like Collapse. */}
         <div className="h-full" hidden={activeSidePanelTab !== 'general'}>
-          {selectedRegion ? (
+          {selectedZoomIds.length ? (
+            <AnimationSettingsPanel selectedZoomIds={selectedZoomIds} />
+          ) : selectedRegion ? (
             <RegionSettingsPanel region={selectedRegion} />
           ) : selectedTakeId ? (
             <TakeSettingsPanel takeId={selectedTakeId} />

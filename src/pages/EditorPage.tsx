@@ -170,6 +170,33 @@ export function EditorPage() {
   const [isProjectNameValid, setProjectNameValid] = useState(true)
   const [isTimelineScrubbing, setIsTimelineScrubbing] = useState(false)
   const [sidebarVisible, setSidebarVisible] = useState(true)
+  const [selectedZoomIds, setSelectedZoomIds] = useState<string[]>([])
+  const selectedZoomIdsRef = useRef(selectedZoomIds)
+  const handleZoomSelection = useCallback((ids: string[]) => {
+    selectedZoomIdsRef.current = ids
+    setSelectedZoomIds(ids)
+    if (ids.length) setSidebarVisible(true)
+  }, [])
+  const clearZoomSelection = useCallback(() => {
+    if (selectedZoomIdsRef.current.length) handleZoomSelection([])
+  }, [handleZoomSelection])
+  useEffect(() => useEditorStore.subscribe((state, previous) => {
+    if (
+      state.selectedRegionId !== previous.selectedRegionId ||
+      state.selectedTakeId !== previous.selectedTakeId ||
+      state.selectedTransition !== previous.selectedTransition ||
+      state.metadata !== previous.metadata ||
+      state.assetTimelineEditing !== previous.assetTimelineEditing ||
+      state.takeModeEnabled !== previous.takeModeEnabled ||
+      state.typingZoomEnabled !== previous.typingZoomEnabled
+    ) {
+      clearZoomSelection()
+    } else if (state.zoomRegions !== previous.zoomRegions) {
+      const ids = selectedZoomIdsRef.current
+      const remaining = ids.filter((id) => Object.prototype.hasOwnProperty.call(state.zoomRegions, id))
+      if (remaining.length !== ids.length) handleZoomSelection(remaining)
+    }
+  }), [clearZoomSelection, handleZoomSelection])
   const selectedTransition = useEditorStore((state) => state.selectedTransition)
   useEffect(() => { if (selectedTransition) setSidebarVisible(true) }, [selectedTransition])
   const {
@@ -391,6 +418,8 @@ export function EditorPage() {
   useEffect(() => {
     const cleanup = window.electronAPI.onMcpRequest((request: McpEditorRequest) => {
       void dispatchMcpEditorRequest(request, {
+        getSelectedZoomIds: () => selectedZoomIdsRef.current,
+        selectZooms: handleZoomSelection,
         saveProject: (name) => handleExportProject(name || generateDefaultProjectName(), true),
         startExport: async (settings, outputPath, jobId) => {
           if (isExporting || activeMcpExportJobRef.current) throw new Error('An export is already running.')
@@ -413,7 +442,7 @@ export function EditorPage() {
       )
     })
     return cleanup
-  }, [cancelExport, handleExportProject, isExporting, startExport])
+  }, [cancelExport, handleExportProject, handleZoomSelection, isExporting, startExport])
 
   useEffect(() => {
     const jobId = activeMcpExportJobRef.current
@@ -481,14 +510,19 @@ export function EditorPage() {
 
   const handleSeekByTime = useCallback(
     (seconds: number) => {
-      if (seconds > 0) {
+      const state = useEditorStore.getState()
+      const video = state.takeModeEnabled ? null : videoRef.current
+      const screenOffset = Math.max(0, state.captureSourceOffsetsMs?.screen || 0) / 1000
+      if (state.isPreviewFullScreen) {
+        const time = video && state.isPlaying ? video.currentTime - screenOffset : state.currentTime
+        state.setCurrentTime(Math.max(0, Math.min(state.duration, time + seconds)))
+      } else if (seconds > 0) {
         seekForward(seconds)
       } else {
         seekBackward(Math.abs(seconds))
       }
-      if (videoRef.current && !useEditorStore.getState().takeModeEnabled) {
-        const state = useEditorStore.getState()
-        videoRef.current.currentTime = state.currentTime + Math.max(0, state.captureSourceOffsetsMs?.screen || 0) / 1000
+      if (video) {
+        video.currentTime = useEditorStore.getState().currentTime + screenOffset
       }
     },
     [seekForward, seekBackward],
@@ -551,6 +585,7 @@ export function EditorPage() {
       redo,
       togglePlay,
       handleSeekFrame,
+      handleSeekByTime,
       togglePreviewFullScreen,
     ],
   )
@@ -841,7 +876,11 @@ export function EditorPage() {
             {showCustomWindowControls ? (
               <WindowControls />
             ) : platform === 'win32' ? (
-              <div className="w-[112px]" aria-hidden="true" />
+              <div
+                className="shrink-0"
+                style={{ width: 'calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, calc(100vw - 138px)))' }}
+                aria-hidden="true"
+              />
             ) : null}
           </div>
         </header>
@@ -853,7 +892,7 @@ export function EditorPage() {
               (isPreviewFullScreen || !sidebarVisible) && 'hidden',
             )}
           >
-            <SidePanel />
+            <SidePanel selectedZoomIds={selectedZoomIds} onClearZoomSelection={clearZoomSelection} />
           </div>
           <div className="flex-1 flex flex-col overflow-hidden bg-background">
             <div
@@ -876,7 +915,12 @@ export function EditorPage() {
                 isPreviewFullScreen && 'hidden', // Hide Timeline in fullscreen
               )}
             >
-              <Timeline videoRef={videoRef} onScrubStateChange={setIsTimelineScrubbing} />
+              <Timeline
+                videoRef={videoRef}
+                onScrubStateChange={setIsTimelineScrubbing}
+                selectedZoomIds={selectedZoomIds}
+                onZoomSelectionChange={handleZoomSelection}
+              />
             </div>
           </div>
         </div>

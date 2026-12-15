@@ -35,6 +35,7 @@ import {
   Pause as PauseIcon,
   PathArrow as PathArrowIcon,
   PathArrowSolid as PathArrowSolidIcon,
+  PcMouse as PcMouseIcon,
   Play as PlayIcon,
   Plus as PlusIcon,
   Redo as RedoIcon,
@@ -328,6 +329,7 @@ export const Phone = withIconMotion(PhoneIcon, 'Phone')
 export const BrandGithub = withIconMotion(GithubCircleIcon, 'BrandGithub')
 export const InfoCircle = withIconMotion(InfoCircleIcon, 'InfoCircle')
 export const Keyboard = withIconMotion(KeyboardIcon, 'Keyboard')
+export const Mouse = withIconMotion(PcMouseIcon, 'Mouse')
 export const HandClick = withIconMotion(HandClickIcon, 'HandClick')
 export const MicrophoneOff = withIconMotion(MicrophoneMuteIcon, 'MicrophoneOff')
 export const DeviceComputerCameraOff = withIconMotion(VideoCameraOffIcon, 'DeviceComputerCameraOff')

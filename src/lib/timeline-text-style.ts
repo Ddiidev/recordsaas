@@ -22,6 +22,7 @@ export const TEXT_EXITS = ['none', 'fade', 'slide', 'pop', 'spin', 'shrink'] as 
 export const TEXT_LOOPS = ['none', 'pulse', 'float', 'shake', 'swing'] as const
 export const TEXT_EFFECT_MIN = 0.1
 export const TEXT_EFFECT_MAX = 5
+export const DEFAULT_TIMELINE_TEXT = 'On-screen text'
 export const TEXT_SIZE_MIN = 8
 export const TEXT_SIZE_MAX = 160
 export const TEXT_OUTLINE_MAX = 12

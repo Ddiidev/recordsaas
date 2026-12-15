@@ -1,8 +1,9 @@
 import { memo } from 'react'
 import { TimelineRegion, ZoomRegion } from '../../../types'
 import { cn } from '../../../lib/utils'
-import { Search } from '@icons'
+import { getZoomOrigin, zoomOriginLabels } from '../../../lib/zoom-origin'
 import { RegionResizeHandles } from './RegionResizeHandles'
+import { ZoomOriginBadge } from '../ZoomOriginBadge'
 
 interface ZoomRegionBlockProps {
   region: ZoomRegion
@@ -18,10 +19,12 @@ interface ZoomRegionBlockProps {
 
 export const ZoomRegionBlock = memo(
   ({ region, isSelected, isBeingDragged, onMouseDown, setRef }: ZoomRegionBlockProps) => {
+    const origin = getZoomOrigin(region)
     return (
       <div
         ref={setRef}
         data-region-id={region.id}
+        title={zoomOriginLabels[origin]}
         className={cn(
           'group/region absolute w-full h-14 top-1/2 -translate-y-1/2 rounded-xl cursor-grab border-2 backdrop-blur-sm',
           !isBeingDragged && 'transition-all duration-200 ease-out',
@@ -41,18 +44,9 @@ export const ZoomRegionBlock = memo(
           }}
         />
 
-        <div className="absolute inset-0 flex items-center justify-center pointer-events-none px-3">
-          <div className="flex items-center gap-2.5 overflow-hidden">
-            <Search className={cn('w-5 h-5 shrink-0 transition-colors', 'text-primary')} />
-            <span
-              className={cn(
-                'text-xs font-semibold tracking-wide select-none whitespace-nowrap overflow-hidden text-ellipsis transition-colors',
-                'text-primary',
-              )}
-            >
-              ZOOM
-            </span>
-          </div>
+        <div className="pointer-events-none absolute inset-0 flex items-center justify-center gap-1.5 overflow-hidden">
+          <ZoomOriginBadge origin={origin} compact />
+          <span className="truncate text-xs font-semibold tracking-wide text-primary">ZOOM</span>
         </div>
 
       </div>

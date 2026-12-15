@@ -1,6 +1,7 @@
 import { useEditorStore } from '../../../store/editorStore'
 import { useShallow } from 'zustand/react/shallow'
 import {
+  DeviceDesktop,
   Microphone,
   Volume,
   Volume2 as MinVolume,
@@ -8,7 +9,6 @@ import {
   Volume3 as MuteVolume,
   MicrophoneOff,
   Clock,
-  AdjustmentsHorizontal,
 } from '@icons'
 import { Collapse } from '../../ui/collapse'
 import { Slider } from '../../ui/slider'
@@ -257,7 +257,7 @@ export function AudioSettings() {
               <Collapse
                 title="Computer Audio"
                 description="Control captured PC audio separately"
-                icon={<Volume className="w-4 h-4 text-primary" />}
+                icon={<DeviceDesktop className="w-4 h-4 text-primary" />}
                 defaultOpen={false}
                 onReset={handleResetSystemAudio}
               >
@@ -315,7 +315,7 @@ export function AudioSettings() {
               <Collapse
                 title="Voice cleanup"
                 description="Reduce steady microphone noise locally"
-                icon={<AdjustmentsHorizontal className="w-4 h-4 text-primary" />}
+                icon={<Volume className="w-4 h-4 text-primary" />}
                 defaultOpen={false}
                 onReset={() => {
                   setVoiceCleanupPreset('off')

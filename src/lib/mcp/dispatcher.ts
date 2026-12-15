@@ -1,9 +1,11 @@
 import type { ExportSettings } from '../../components/editor/ExportModal'
 import { beginEditorHistoryBatch, finishEditorHistoryBatch, fitEditorTimeline, useEditorStore } from '../../store/editorStore'
-import type { EditorActions, EditorState, TimelineRegion } from '../../types'
+import type { EditorActions, EditorState, TimelineRegion, ZoomAnimationSettings, ZoomOrigin } from '../../types'
 import type { McpEditorRequest, McpEditorResponse } from '../../types/mcp'
 import {
+  describeMcpRegion,
   getMcpHelp,
+  getTypingZoomSettings,
   MCP_OPERATIONS,
   MCP_TOOL_SCHEMAS,
   parseOperationArgs,
@@ -15,9 +17,13 @@ import { positionTakes } from '../takes'
 import { toMediaUrl } from '../media-url'
 import { analyzeSilence, defaultSilenceSettings } from '../silence-edit'
 import { findEditPoint, roundMilliseconds } from '../timeline-edits'
+import { getZoomOrigin } from '../zoom-origin'
+import type { TypingZoomFollowStyle, TypingZoomMergeGap } from '../typing-zoom'
 
 type EditorStateWithActions = ReturnType<typeof useEditorStore.getState>
 type McpDispatchCallbacks = {
+  getSelectedZoomIds: () => readonly string[]
+  selectZooms: (ids: string[]) => void
   saveProject: (name?: string) => Promise<{ success: boolean; filePath?: string; error?: string }>
   startExport: (settings: ExportSettings, outputPath: string, jobId: string) => Promise<void>
   cancelExport: () => void | Promise<void>
@@ -140,6 +146,7 @@ const requireContext = (state: EditorState, operation: string, contextId?: strin
       'audio.voiceCleanup',
       'audio.system',
       'audio.offset',
+      'typingZoom.configure',
       'monitor.remove',
       'monitor.edit.begin',
       'cursor.configure',
@@ -279,7 +286,7 @@ const createRegion = async (args: Record<string, unknown>) => {
   if (Object.keys(updates).length) await callAction('updateRegion', id, updates)
   const result = getRegion(useEditorStore.getState() as EditorState, id)
   if (!result) throw new Error(`${regionType} region "${id}" disappeared after creation.`)
-  return { id, region: result, contextId: getContextId(useEditorStore.getState()) }
+  return { id, region: describeMcpRegion(result), contextId: getContextId(useEditorStore.getState()) }
 }
 
 const seekEditorPreview = async (time: number) => {
@@ -515,7 +522,25 @@ const executeOperation = async (
     case 'region.select':
       if (args.id && !getRegion(get(), String(args.id))) throw new Error(`Unknown timeline region "${args.id}".`)
       await callAction('setSelectedRegionId', args.id)
+      callbacks.selectZooms([])
       return { selectedRegionId: get().selectedRegionId, contextId: getContextId(get()) }
+    case 'region.selectZooms': {
+      const { ids, range, origin } = args as {
+        ids?: string[]
+        range?: { start: number; end: number }
+        origin?: ZoomOrigin
+      }
+      const zooms = state.zoomRegions
+      const candidates = range ? Object.values(zooms)
+        .filter((zoom) => zoom.startTime < range.end && zoom.startTime + zoom.duration > range.start)
+        .map((zoom) => zoom.id) : [...new Set(ids)]
+      const unknownId = candidates.find((candidate) => !Object.prototype.hasOwnProperty.call(zooms, candidate))
+      if (unknownId !== undefined) throw new Error(`Unknown zoom region "${unknownId}".`)
+      const selectedZoomRegionIds = origin ? candidates.filter((candidate) => getZoomOrigin(zooms[candidate]) === origin) : candidates
+      state.setSelectedRegionId(null)
+      callbacks.selectZooms(selectedZoomRegionIds)
+      return { selectedZoomRegionIds, contextId: getContextId(get()) }
+    }
     case 'region.update': {
       const existing = getRegion(get(), id)
       if (!existing) throw new Error(`Unknown timeline region "${id}".`)
@@ -534,7 +559,8 @@ const executeOperation = async (
       }
       validateRegionLane(get(), existing.type, updates.laneId as string | undefined)
       await callAction('updateRegion', id, updates)
-      return { id, region: getRegion(get(), id), contextId: getContextId(get()) }
+      const updated = getRegion(get(), id)
+      return { id, region: updated && describeMcpRegion(updated), contextId: getContextId(get()) }
     }
     case 'region.duplicate': {
       const existing = getRegion(get(), id)
@@ -542,7 +568,8 @@ const executeOperation = async (
       const before = getRegionCollection(get(), existing.type)
       await callAction('duplicateRegion', id)
       const newId = getNewKey(before, getRegionCollection(get(), existing.type), 'Region duplicate')
-      return { id: newId, region: getRegion(get(), newId), contextId: getContextId(get()) }
+      const duplicated = getRegion(get(), newId)
+      return { id: newId, region: duplicated && describeMcpRegion(duplicated), contextId: getContextId(get()) }
     }
     case 'region.delete': {
       const existing = getRegion(get(), id)
@@ -588,7 +615,31 @@ const executeOperation = async (
         easing: args.easing,
         zoomLevel: args.zoomLevel,
       })
-      return { zoomRegions: get().zoomRegions, contextId: getContextId(get()) }
+      return {
+        zoomRegions: Object.fromEntries(Object.entries(get().zoomRegions).map(([id, region]) => [id, describeMcpRegion(region)])),
+        contextId: getContextId(get()),
+      }
+    case 'region.applyAnimationToSelected': {
+      const { origin, ...settings } = args as Partial<ZoomAnimationSettings> & { origin?: ZoomOrigin }
+      const appliedIds = callbacks.getSelectedZoomIds().filter((candidate) => {
+        if (!Object.prototype.hasOwnProperty.call(state.zoomRegions, candidate)) return false
+        return !origin || getZoomOrigin(state.zoomRegions[candidate]) === origin
+      })
+      if (!appliedIds.length) throw new Error('No selected zooms match the requested origin.')
+      state.applyAnimationSettingsToSelection(appliedIds, settings)
+      return { appliedIds, contextId: getContextId(get()) }
+    }
+    case 'typingZoom.configure': {
+      const { enabled, mergeGapSeconds, followStyle } = args as {
+        enabled?: boolean
+        mergeGapSeconds?: TypingZoomMergeGap
+        followStyle?: TypingZoomFollowStyle
+      }
+      if (mergeGapSeconds !== undefined) state.setTypingZoomMergeGap(mergeGapSeconds)
+      if (followStyle !== undefined) state.setTypingZoomFollowStyle(followStyle)
+      if (enabled !== undefined) state.setTypingZoomEnabled(enabled)
+      return { typingZoom: getTypingZoomSettings(get()), contextId: getContextId(get()) }
+    }
     case 'take.mode':
       await callAction('setTakeModeEnabled', args.enabled)
       if (get().takeModeEnabled !== args.enabled)
@@ -1012,7 +1063,7 @@ export async function dispatchMcpEditorRequest(
     const input = MCP_TOOL_SCHEMAS.state.parse(request.input)
     const state = useEditorStore.getState() as EditorState
     if (!state.videoPath && input.section !== 'summary') throw new Error('No video project is open in the editor.')
-    return { result: selectEditorState(state, input) }
+    return { result: selectEditorState(state, input, callbacks.getSelectedZoomIds()) }
   }
   if (request.action === 'preview') {
     const preview = await capturePreview(request.input)

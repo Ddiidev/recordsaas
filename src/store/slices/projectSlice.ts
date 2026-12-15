@@ -964,6 +964,7 @@ function generateAutoZoomRegions(
       acc[id] = {
         id,
         type: 'zoom',
+        origin: 'mouse',
         laneId,
         startTime,
         duration,
@@ -1037,9 +1038,11 @@ const reconcileAutoZoomRegionsForTakes = (state: AutoZoomTakeState, typingOnly =
                 }),
                 zoomLevel: previous.zoomLevel,
                 easing: previous.easing,
-                transitionDuration: region.textCaretPath
+                transitionDuration: region.textCaretPath && previous.duration !== region.duration
                   ? Math.min(previous.transitionDuration, region.duration / 2)
                   : previous.transitionDuration,
+                generatedEffectTransitionDuration: previous.generatedEffectTransitionDuration
+                  ?? region.generatedEffectTransitionDuration,
               }
             : region,
         ]

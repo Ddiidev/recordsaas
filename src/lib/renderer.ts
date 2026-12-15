@@ -789,6 +789,7 @@ export const drawScene = (
   monitorSourcePath = 'main',
   previewRenderScale = 1,
   cursorTime = currentTime,
+  showMainScreen = true,
 ): void => {
   if (!state.videoDimensions.width || !state.videoDimensions.height) return
 
@@ -1394,7 +1395,7 @@ export const drawScene = (
   const draws: { zIndex: number; draw: () => void; participant?: SwapParticipant }[] = []
 
   // Base states
-  const desktopSource = screenCache?.canvas
+  const desktopSource = showMainScreen ? screenCache?.canvas : undefined
   const desktopDims = { width: frameContentWidth, height: frameContentHeight }
   const desktopFlipped = false
 

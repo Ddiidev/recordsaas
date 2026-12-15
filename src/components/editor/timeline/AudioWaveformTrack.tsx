@@ -9,10 +9,8 @@ type WaveformData = { peaks: number[]; peaksPerSecond: number }
 
 type AudioWaveformTrackProps = {
   audioPath: string
-  label: string
   sourceOffsetMs: number
   visible: boolean
-  onVisibilityChange: (visible: boolean) => void
   pixelsPerSecond: number
   timelineStartOffsetPx: number
   timelineScrollLeft: number
@@ -20,18 +18,44 @@ type AudioWaveformTrackProps = {
   duration: number
 }
 
+export function AudioWaveformLabel({ label, visible, onVisibilityChange }: {
+  label: string
+  visible: boolean
+  onVisibilityChange: (visible: boolean) => void
+}) {
+  return (
+    <div
+      className="flex shrink-0 items-center justify-between gap-1.5 border-y border-transparent px-2 text-[10px] font-medium text-muted-foreground"
+      style={{ height: visible ? AUDIO_WAVEFORM_TRACK_HEIGHT : AUDIO_WAVEFORM_TRACK_COLLAPSED_HEIGHT }}
+    >
+      <span>{label}</span>
+      <SimpleTooltip content={visible ? `Ocultar forma de onda de ${label.toLowerCase()}` : `Mostrar forma de onda de ${label.toLowerCase()}`}>
+        <button
+          type="button"
+          data-lane-control
+          aria-label={visible ? `Hide ${label} waveform` : `Show ${label} waveform`}
+          aria-pressed={visible}
+          onClick={() => onVisibilityChange(!visible)}
+          className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+        >
+          <Eye className={visible ? 'h-3.5 w-3.5' : 'h-3.5 w-3.5 opacity-45'} />
+        </button>
+      </SimpleTooltip>
+    </div>
+  )
+}
+
 export function AudioWaveformTrack({
   audioPath,
   label,
   sourceOffsetMs,
   visible,
-  onVisibilityChange,
   pixelsPerSecond,
   timelineStartOffsetPx,
   timelineScrollLeft,
   viewportWidth,
   duration,
-}: AudioWaveformTrackProps) {
+}: AudioWaveformTrackProps & { label: string }) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const [waveform, setWaveform] = useState<WaveformData | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
@@ -110,30 +134,6 @@ export function AudioWaveformTrack({
           style={{ left: `${timelineScrollLeft}px` }}
         />
       )}
-      <div
-        className="absolute inset-y-0 left-0 z-10 flex items-center gap-1.5 border-r border-border/50 bg-card/95 pl-2 pr-1.5 text-[10px] font-medium text-muted-foreground shadow-[10px_0_14px_rgba(0,0,0,0.10)]"
-        style={{ transform: `translateX(${timelineScrollLeft}px)` }}
-      >
-        <span>{label}</span>
-        <SimpleTooltip
-          content={
-            visible
-              ? `Ocultar forma de onda de ${label.toLowerCase()}`
-              : `Mostrar forma de onda de ${label.toLowerCase()}`
-          }
-        >
-          <button
-            type="button"
-            data-lane-control
-            aria-label={visible ? `Hide ${label} waveform` : `Show ${label} waveform`}
-            aria-pressed={visible}
-            onClick={() => onVisibilityChange(!visible)}
-            className="flex h-5 w-5 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-          >
-            <Eye className={visible ? 'h-3.5 w-3.5' : 'h-3.5 w-3.5 opacity-45'} />
-          </button>
-        </SimpleTooltip>
-      </div>
       {visible && status && (
         <span
           className="absolute top-1/2 -translate-y-1/2 text-[10px] text-muted-foreground/80"

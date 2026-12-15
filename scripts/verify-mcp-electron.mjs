@@ -404,6 +404,102 @@ async function run() {
     const takeAfterTyping = await previewPixels(5.85)
     assert.ok(frameDistance(takeDuringPause, takeAfterTyping) > 10, 'Take Mode zoomed out inside the merged pause')
     console.log('[verify-mcp] Typing zoom merged pauses, resolved click overlap and preserved the follow style in preview, project save and MP4.')
+
+    const selectionMetadata = path.join(caretFixture, 'selection-metadata.json')
+    const selectionProject = path.join(caretFixture, 'selection.rsproj')
+    await fs.writeFile(selectionMetadata, JSON.stringify({
+      platform: 'win32', recordingGeometry, events: mouseEvents,
+      textCaretEvents: textCaretEvents.filter(({ timestamp }) => timestamp >= 3650),
+    }))
+    const legacyZoom = {
+      id: 'legacy-normal', type: 'zoom', laneId: lane.id, startTime: 2, duration: 1,
+      transitionDuration: 0.4, easing: 'Balanced', zoomLevel: 3, targetX: 0, targetY: 0, mode: 'fixed', zIndex: 0,
+    }
+    await fs.writeFile(selectionProject, JSON.stringify({
+      videoPath: caretVideo, metadataPath: selectionMetadata, duration: 6,
+      zoomRegions: {
+        [legacyZoom.id]: legacyZoom,
+        outside: { ...legacyZoom, id: 'outside', startTime: 5.6, duration: 0.4 },
+      },
+    }))
+    await longCommand('project.open', { path: selectionProject })
+    await command('timeline.fit')
+    const mouseId = 'auto-zoom-500-0'
+    const keyboardId = 'auto-zoom-typing-3650'
+    const ids = [mouseId, keyboardId, legacyZoom.id, 'outside']
+    const zoomDetails = async () => Promise.all(ids.map(async (id) => (await state('regions', { id })).data))
+    const badge = (id) => renderer(`document.querySelector('[data-region-id="' + ${JSON.stringify(id)} + '"]')?.title`)
+    assert.deepEqual(await Promise.all(ids.map(badge)), ['Mouse Zoom', 'Keyboard Zoom', 'Normal Zoom', 'Normal Zoom'])
+    await command('region.select', { id: legacyZoom.id })
+    assert.ok(await renderer(`document.getElementById('editor-inspector').innerText.includes('Normal Zoom')`))
+    if (process.platform === 'win32') {
+      const captionGap = await renderer(`(() => {
+        const { x, width } = navigator.windowControlsOverlay.getTitlebarAreaRect()
+        const button = document.querySelector('[aria-label="Hide inspector"]').getBoundingClientRect()
+        const captionStart = width > 0 ? x + width : innerWidth - 138
+        return captionStart - button.right
+      })()`)
+      assert.ok(captionGap >= 12, `Inspector toggle is too close to Windows controls (${captionGap}px)`)
+    }
+    await renderer(`document.querySelector('[aria-label="Hide inspector"]').click()`)
+
+    const { startX, endX, startY, endY, target } = await renderer(`(() => {
+      const rect = id => document.querySelector('[data-region-id="' + id + '"]').getBoundingClientRect()
+      const mouse = rect(${JSON.stringify(mouseId)})
+      const keyboard = rect(${JSON.stringify(keyboardId)})
+      const startX = Math.round(mouse.left + mouse.width / 4)
+      const endX = Math.round(keyboard.left + keyboard.width / 3)
+      const startY = Math.round(mouse.top - 4)
+      const endY = Math.round(mouse.top + mouse.height / 2)
+      const target = document.elementFromPoint(startX, startY)
+      return { startX, endX, startY, endY, target: target?.closest('[data-region-id]')?.dataset.regionId ?? null }
+    })()`)
+    assert.equal(target, null, 'The drag must start in empty track space')
+    const debuggerApi = appState.editorWin.webContents.debugger
+    debuggerApi.attach('1.3')
+    try {
+      const pointer = (type, x, y, buttons) =>
+        debuggerApi.sendCommand('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons, clickCount: 1 })
+      await pointer('mousePressed', startX, startY, 1)
+      await pointer('mouseMoved', endX, endY, 1)
+      await waitFor(
+        () => renderer('Boolean(document.querySelector("[data-zoom-marquee]:not([hidden])"))'),
+        'The area outline did not appear',
+      )
+      await pointer('mouseReleased', endX, endY, 0)
+    } finally {
+      debuggerApi.detach()
+    }
+
+    const originSelect = 'selected-zoom-origin'
+    await waitFor(async () => (await selectValue(originSelect)) === 'All Selected', 'The inspector did not open on All Selected')
+    const pressButton = (label) => renderer(`[...document.querySelectorAll('#editor-inspector button')]
+      .find(button => button.offsetWidth > 0 && button.textContent.trim() === ${JSON.stringify(label)}).click()`)
+    const before = await zoomDetails()
+    await choose(originSelect, 'Mouse Zoom')
+    await pressButton('Rapid')
+    await pressButton('Apply to 1 Selected')
+    assert.deepEqual(await zoomDetails(), [{ ...before[0], transitionDuration: 0.4 }, ...before.slice(1)])
+    await command('history.undo')
+    assert.deepEqual(await zoomDetails(), before, 'Undo did not restore the scoped animation change')
+
+    await choose(originSelect, 'All Selected')
+    await pressButton('Quick')
+    await pressButton('Apply to 3 Selected')
+    const allSelected = before.map((zoom, index) => index < 3 ? { ...zoom, transitionDuration: 0.7 } : zoom)
+    assert.deepEqual(await zoomDetails(), allSelected, 'All Selected changed an excluded zoom or another property')
+    await command('history.undo')
+    assert.deepEqual(await zoomDetails(), before, 'Selected zooms did not share one undo entry')
+    await command('history.redo')
+    const savedSelection = await longCommand('project.save', { name: 'Zoom selection verification' })
+    await longCommand('project.open', { path: path.join(savedSelection.filePath, 'project.rsproj') })
+    assert.deepEqual((await zoomDetails()).map(({ origin, transitionDuration }) => [origin, transitionDuration]),
+      allSelected.map(({ origin, transitionDuration }) => [origin, transitionDuration]))
+    await renderer('document.querySelector(\'[aria-label="Animation"]\').click()')
+    await pressButton('Rapid')
+    await pressButton('Apply to All Zoom Regions')
+    assert.deepEqual((await zoomDetails()).map(({ transitionDuration }) => transitionDuration), [0.4, 0.4, 0.4, 0.4])
+    console.log('[verify-mcp] Zoom origin badges, legacy origin, area selection, scoped edits, undo, reopen and global edits passed.')
   }
 
   try {
@@ -417,11 +513,14 @@ async function run() {
       await manager.configureMcpSettings({ enabled: false })
       assert.equal(manager.getMcpServerStatus().running, false)
       console.log('[verify-mcp] Restart persistence and disable passed.')
-    } else if (phase === 'typing-zoom' || phase === 'text-appearance') {
+    } else if (['typing-zoom', 'text-appearance', 'ui-performance'].includes(phase)) {
       const status = await manager.configureMcpSettings({ enabled: true, port: await freePort() })
       client = await connect(status.endpoint)
       if (phase === 'typing-zoom') await verifyTypingZoom()
-      else await verifyTextAppearance()
+      else if (phase === 'ui-performance') {
+        const { verifyUiPerformance } = await import('./verify-ui-performance.mjs')
+        await verifyUiPerformance({ sandbox, appState, fixture, longCommand, command, renderer, waitFor })
+      } else await verifyTextAppearance()
       await client.close()
     } else {
       assert.deepEqual(manager.getMcpSettings(), { enabled: false, port: 32123 })

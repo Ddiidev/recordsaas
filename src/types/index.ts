@@ -113,6 +113,8 @@ export interface TimelineLane {
   isChangeSoundLane?: boolean
 }
 
+export type ZoomOrigin = 'manual' | 'mouse' | 'keyboard'
+
 export interface ZoomRegion {
   id: string
   type: 'zoom'
@@ -125,6 +127,7 @@ export interface ZoomRegion {
   targetX: number
   targetY: number
   mode: 'auto' | 'fixed'
+  readonly origin?: ZoomOrigin
   zIndex: number
   /** Caret positions in recording coordinates and seconds from the original zoom region. */
   textCaretPath?: TextCaretPosition[]
@@ -133,6 +136,8 @@ export interface ZoomRegion {
   generatedEffectDuration?: number
   generatedEffectTransitionDuration?: number
 }
+
+export type ZoomAnimationSettings = Pick<ZoomRegion, 'transitionDuration' | 'easing' | 'zoomLevel'>
 
 export interface CutRegion {
   id: string
@@ -335,6 +340,8 @@ export interface TextRegion extends TextRegionAppearance {
   zIndex: number
 }
 
+export type FreezeFrameLayer = 'screen' | 'webcam' | 'zoom' | 'blur' | 'cursor' | 'text' | 'monitors' | 'swap' | 'properties'
+
 export interface FreezeFrameRegion {
   id: string
   type: 'freeze-frame'
@@ -342,7 +349,8 @@ export interface FreezeFrameRegion {
   startTime: number
   duration: number
   frameTime: number
-  target: 'main-screen'
+  target: 'main-screen' | 'timeline-segment'
+  hiddenLayers?: Partial<Record<FreezeFrameLayer, boolean>>
   zIndex: number
 }
 
@@ -794,7 +802,8 @@ export interface TimelineActions {
   setSelectedRegionId: (id: string | null) => void
   setPreviewCutRegion: (region: CutRegion | null) => void
   setTimelineZoom: (zoom: number) => void
-  applyAnimationSettingsToAll: (settings: { transitionDuration: number; easing: string; zoomLevel: number }) => void
+  applyAnimationSettingsToAll: (settings: ZoomAnimationSettings) => void
+  applyAnimationSettingsToSelection: (regionIds: readonly string[], settings: Partial<ZoomAnimationSettings>) => void
   applySpeedToAll: (speed: number) => void
 }
 

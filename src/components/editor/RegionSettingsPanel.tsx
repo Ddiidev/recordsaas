@@ -16,6 +16,7 @@ import type {
   TemporalPropertiesRegion,
   TextRegion,
   FreezeFrameRegion,
+  FreezeFrameLayer,
 } from '../../types'
 import { cn } from '../../lib/utils'
 import { Button } from '../ui/button'
@@ -48,6 +49,8 @@ import { AnimationSettings } from './sidepanel/AnimationSettings'
 import { TextAppearanceSettings } from './sidepanel/TextAppearanceSettings'
 import { Slider } from '../ui/slider'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select'
+import { FREEZE_FRAME_LAYERS, getFreezeFrameLayerPresence } from '../../lib/freeze-frame'
+import { useShallow } from 'zustand/react/shallow'
 import { BLUR_REGION, DEFAULTS } from '../../lib/constants'
 import { hasPendingCutAdaptation } from '../../lib/media-audio-cuts'
 import { normalizeWebcamCrop } from '../../lib/webcam'
@@ -61,6 +64,8 @@ import { BackgroundSettings } from './sidepanel/BackgroundSettings'
 import { FrameEffectsSettings } from './sidepanel/FrameEffectsSettings'
 import { CameraSettingsControls } from './sidepanel/CameraSettings'
 import { SpeedControl } from './SpeedControl'
+import { getZoomOrigin } from '../../lib/zoom-origin'
+import { ZoomOriginBadge } from './ZoomOriginBadge'
 
 interface RegionSettingsPanelProps {
   region: TimelineRegion
@@ -69,10 +74,9 @@ interface RegionSettingsPanelProps {
 function ZoomSettings({ region }: { region: ZoomRegion }) {
   const { updateRegion, deleteRegion } = useEditorStore.getState()
 
-  const [activeTab, setActiveTab] = useState(region.mode)
+  const activeTab = region.mode
 
   const handleModeChange = (newMode: 'auto' | 'fixed') => {
-    setActiveTab(newMode)
     updateRegion(region.id, { mode: newMode })
   }
 
@@ -107,7 +111,9 @@ function ZoomSettings({ region }: { region: ZoomRegion }) {
             <div>
               <p className="text-sm font-medium text-foreground mb-1">Auto Tracking</p>
               <p className="text-xs text-muted-foreground leading-relaxed">
-                Zoom will automatically follow the mouse cursor in this area.
+                {region.textCaretPath
+                  ? 'Zoom will automatically follow the text caret in this area.'
+                  : 'Zoom will automatically follow the mouse cursor in this area.'}
               </p>
             </div>
           </div>
@@ -171,14 +177,6 @@ function TextSettings({ region }: { region: TextRegion }) {
   const { updateRegion, deleteRegion } = useEditorStore.getState()
   return (
     <div className="space-y-4">
-      <div role="group" aria-label="Text type" className="grid grid-cols-2 gap-1 rounded-md border border-border bg-muted/40 p-1">
-        {(['text', 'callout'] as const).map((style) => (
-          <Button key={style} variant={region.style === style ? 'default' : 'ghost'} size="sm"
-            aria-pressed={region.style === style} onClick={() => updateRegion(region.id, { style })}>
-            {style === 'text' ? 'Text' : 'Callout'}
-          </Button>
-        ))}
-      </div>
       <label className="block space-y-2 text-sm font-medium">
         <span className="block">Text</span>
         <Textarea
@@ -200,14 +198,44 @@ function TextSettings({ region }: { region: TextRegion }) {
 
 function FreezeFrameSettings({ region }: { region: FreezeFrameRegion }) {
   const { updateRegion, deleteRegion } = useEditorStore.getState()
+  const present = useEditorStore(useShallow((state) =>
+    region.target === 'timeline-segment' ? getFreezeFrameLayerPresence(state, region) : null,
+  ))
   return (
     <div className="space-y-4">
-      <Input label="Target" className="h-9" value="Main screen" readOnly />
+      <div className="space-y-2">
+        <label htmlFor="freeze-frame-target" className="text-sm font-medium">Target</label>
+        <Select value={region.target ?? 'main-screen'}
+          onValueChange={(target: FreezeFrameRegion['target']) => updateRegion(region.id, { target })}>
+          <SelectTrigger id="freeze-frame-target"><SelectValue /></SelectTrigger>
+          <SelectContent>
+            <SelectItem value="timeline-segment">Timeline Segment</SelectItem>
+            <SelectItem value="main-screen">Main screen</SelectItem>
+          </SelectContent>
+        </Select>
+      </div>
       <div className="grid grid-cols-2 gap-3">
         <RegionSecondsInput label="Frame" value={region.frameTime} onChange={(frameTime) => updateRegion(region.id, { frameTime })} />
         <RegionSecondsInput label="Duration" value={region.duration} onChange={(duration) => updateRegion(region.id, { duration })} />
       </div>
-      <p className="text-sm text-muted-foreground">The screen holds this frame. Webcam and narration continue.</p>
+      {present && (
+        <fieldset className="space-y-2">
+          <legend className="mb-2 text-sm font-medium">Visible layers</legend>
+          {(Object.keys(FREEZE_FRAME_LAYERS) as FreezeFrameLayer[]).map((layer) => (
+            <label key={layer} className={cn('flex items-center justify-between gap-2 rounded px-2 py-1 text-sm',
+              !present[layer] && 'bg-muted/70 text-muted-foreground')}>
+              {FREEZE_FRAME_LAYERS[layer]}
+              {present[layer] ? (
+                <Switch checked={!region.hiddenLayers?.[layer]} onCheckedChange={(visible) =>
+                  updateRegion(region.id, { hiddenLayers: { ...region.hiddenLayers, [layer]: !visible } })
+                } />
+              ) : (
+                <span className="text-xs font-medium">Not in frame</span>
+              )}
+            </label>
+          ))}
+        </fieldset>
+      )}
       <Button variant="outline" size="sm" className="w-full" onClick={() => deleteRegion(region.id)}>Delete region</Button>
     </div>
   )
@@ -1295,10 +1323,14 @@ export function RegionSettingsPanel({ region }: RegionSettingsPanelProps) {
                   : 'General Settings'
                 : region.type === 'freeze-frame' ? 'Freeze Frame Region' : `${region.type} Region`}
             </h2>
-            <p className="text-sm text-muted-foreground">
-              {region.type === 'zoom'
-                ? 'Zoom and pan controls'
-                : region.type === 'text'
+            {region.type === 'zoom' ? (
+              <div className="mt-1 flex items-center gap-2 text-xs text-muted-foreground">
+                <span>Origin</span>
+                <ZoomOriginBadge origin={getZoomOrigin(region)} />
+              </div>
+            ) : (
+              <p className="text-sm text-muted-foreground">
+                {region.type === 'text'
                   ? 'Edit the on-screen text and style'
                   : region.type === 'freeze-frame'
                     ? 'Hold the screen recording for a moment'
@@ -1319,7 +1351,8 @@ export function RegionSettingsPanel({ region }: RegionSettingsPanelProps) {
                             : region.type === 'floating-monitor'
                               ? 'Floating video monitor controls'
                               : 'Blur asset controls'}
-            </p>
+              </p>
+            )}
           </div>
         </div>
       </div>

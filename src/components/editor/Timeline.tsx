@@ -17,6 +17,7 @@ import { ChevronUp, ChevronDown, Trash, DotsVertical, Plus } from '@icons'
 import { formatTime, calculateRulerInterval } from '../../lib/utils'
 import { TIMELINE } from '../../lib/constants'
 import { useTimelineInteraction } from '../../hooks/useTimelineInteraction'
+import { useZoomMarquee } from '../../hooks/useZoomMarquee'
 import { sortTimelineLanes, getFallbackLaneId } from '../../lib/timeline-lanes'
 import { getVisibleZoomRegions } from '../../lib/typing-zoom'
 import { ContextMenu, ContextMenuItem } from '../ui/context-menu'
@@ -25,6 +26,7 @@ import type { TimelineRegion } from '../../types'
 import { CHANGE_SOUND_DRAG_TYPE, MEDIA_AUDIO_DRAG_TYPE } from '../../lib/media-assets'
 import { TakeTrack, TAKE_TRACK_HEIGHT } from './timeline/TakeTrack'
 import {
+  AudioWaveformLabel,
   AudioWaveformTrack,
   AUDIO_WAVEFORM_TRACK_COLLAPSED_HEIGHT,
   AUDIO_WAVEFORM_TRACK_HEIGHT,
@@ -165,9 +167,13 @@ function TimelineRangeMarks({ timeToPx, duration }: { timeToPx: (time: number) =
 export function Timeline({
   videoRef,
   onScrubStateChange,
+  selectedZoomIds,
+  onZoomSelectionChange,
 }: {
   videoRef: React.RefObject<HTMLVideoElement>
   onScrubStateChange?: (isScrubbing: boolean) => void
+  selectedZoomIds: readonly string[]
+  onZoomSelectionChange: (ids: string[]) => void
 }) {
   const {
     duration,
@@ -257,6 +263,7 @@ export function Timeline({
   )
 
   const containerRef = useRef<HTMLDivElement>(null)
+  const audioWaveformLabelsRef = useRef<HTMLDivElement>(null)
   const timelineRef = useRef<HTMLDivElement>(null)
   const lanesContainerRef = useRef<HTMLDivElement>(null)
   const laneRefs = useRef<Map<string, HTMLDivElement | null>>(new Map())
@@ -939,6 +946,14 @@ export function Timeline({
     [addChangeSoundRegion, addMediaAudioRegion, mediaAudioClip, trackPxToTime],
   )
 
+  const clearSelection = useCallback(() => {
+    setSelectedRegionId(null)
+    selectTake(null)
+    onZoomSelectionChange([])
+  }, [setSelectedRegionId, selectTake, onZoomSelectionChange])
+  const zoomMarquee = useZoomMarquee(onZoomSelectionChange, clearSelection)
+  const selectedZooms = useMemo(() => new Set(selectedZoomIds), [selectedZoomIds])
+
   const handleRulerMouseDown = useCallback(
     (event: React.MouseEvent<HTMLDivElement>) => {
       event.preventDefault()
@@ -951,17 +966,23 @@ export function Timeline({
       startRulerScrubListeners()
       updateRulerTime(event.clientX)
       setSelectedRegionId(null)
+      onZoomSelectionChange([])
     },
     [
       capturePlaybackForScrub,
       duration,
       onScrubStateChange,
+      onZoomSelectionChange,
       setPlaying,
       setSelectedRegionId,
       startRulerScrubListeners,
       updateRulerTime,
     ],
   )
+
+  const audioWaveformLabelsTop = takeTrackHeight + visibleSortedLanes
+    .slice(0, waveformInsertAfterLaneIndex + 1)
+    .reduce((height, lane) => height + (lane.isContentRootLane ? CONTENT_ROOT_LANE_HEIGHT_PX : LANE_HEIGHT_PX) + LANE_GAP_PX, 0)
 
   const audioWaveformNodes = audioWaveformTracks.map((track, index) => (
     <div
@@ -978,7 +999,6 @@ export function Timeline({
         label={track.label}
         sourceOffsetMs={track.sourceOffsetMs}
         visible={track.visible}
-        onVisibilityChange={(visible) => setAudioWaveformVisible(track.id, visible)}
         pixelsPerSecond={pixelsPerSecond}
         timelineStartOffsetPx={timelineStartOffsetPx}
         timelineScrollLeft={timelineScrollLeft}
@@ -995,8 +1015,8 @@ export function Timeline({
         style={{ height: `${timelineViewportHeight}px`, maxHeight: '40vh' }}
       >
         <div
-          className="flex shrink-0 flex-col items-center border-r border-border/60 bg-card/95"
-          style={{ width: `${LANE_ACTION_STRIP_WIDTH_PX + LANE_ACTION_GUTTER_PX}px` }}
+          className="relative flex shrink-0 flex-col items-start border-r border-border/60 bg-card/95"
+          style={{ width: audioWaveformTracks.length ? 132 : timelineStartOffsetPx }}
         >
           <SimpleTooltip content="Add new lane">
             <button
@@ -1007,17 +1027,37 @@ export function Timeline({
                 e.stopPropagation()
                 addTimelineLane()
               }}
-              className="mt-2 flex h-7 w-7 items-center justify-center rounded-md border border-border/60 bg-card/90 text-muted-foreground transition-colors hover:bg-accent/70 hover:text-foreground"
+              className="ml-1.5 mt-2 flex h-7 w-7 items-center justify-center rounded-md border border-border/60 bg-card/90 text-muted-foreground transition-colors hover:bg-accent/70 hover:text-foreground"
             >
               <Plus className="h-4 w-4" />
             </button>
           </SimpleTooltip>
+          <div
+            className="pointer-events-none absolute inset-x-0 bottom-0 overflow-hidden"
+            style={{ top: RULER_HEIGHT_PX }}
+          >
+            <div
+              ref={audioWaveformLabelsRef}
+              className="pointer-events-auto absolute inset-x-0 flex flex-col"
+              style={{ top: audioWaveformLabelsTop, gap: LANE_GAP_PX }}
+            >
+              {audioWaveformTracks.map((track) => (
+                <AudioWaveformLabel
+                  key={track.id}
+                  label={track.label}
+                  visible={track.visible}
+                  onVisibilityChange={(visible) => setAudioWaveformVisible(track.id, visible)}
+                />
+              ))}
+            </div>
+          </div>
         </div>
         <div
           ref={containerRef}
           className="timeline-scrollbar stable-scrollbar flex-1 overflow-x-auto overflow-y-auto bg-gradient-to-b from-background/30 to-background/10"
-          onScroll={(e) => {
-            setTimelineScrollLeft((e.currentTarget as HTMLDivElement).scrollLeft)
+          onScroll={({ currentTarget }) => {
+            setTimelineScrollLeft(currentTarget.scrollLeft)
+            audioWaveformLabelsRef.current?.style.setProperty('transform', `translateY(-${currentTarget.scrollTop}px)`)
           }}
           onWheel={(e) => {
             if (!e.ctrlKey) return
@@ -1039,8 +1079,7 @@ export function Timeline({
             ) {
               return
             }
-            setSelectedRegionId(null)
-            selectTake(null)
+            clearSelection()
           }}
         >
           <div
@@ -1064,9 +1103,16 @@ export function Timeline({
 
             <div
               ref={lanesContainerRef}
-              className="absolute left-0 w-full"
+              className="absolute left-0 w-full select-none"
               style={{ top: `${RULER_HEIGHT_PX + takeTrackHeight}px`, height: `${lanesContentHeight}px` }}
+              {...zoomMarquee.handlers}
             >
+              <div
+                ref={zoomMarquee.marqueeRef}
+                data-zoom-marquee
+                hidden
+                className="pointer-events-none absolute z-[250] border border-primary bg-primary/15"
+              />
               {waveformInsertAfterLaneIndex < 0 && audioWaveformNodes}
               {visibleSortedLanes.map((lane, laneIndex) => {
                 const isContentRootLane = !!lane.isContentRootLane
@@ -1150,7 +1196,7 @@ export function Timeline({
                       </div>
 
                       {laneRegions.map((region) => {
-                        const isSelected = selectedRegionId === region.id
+                        const isSelected = selectedRegionId === region.id || selectedZooms.has(region.id)
                         const zIndex = region.type === 'cut' ? 200 : isSelected ? 100 : (region.zIndex ?? 1)
 
                         const regionStyle: React.CSSProperties = {
@@ -1176,7 +1222,7 @@ export function Timeline({
 
                         if (region.type === 'zoom') {
                           return (
-                            <div key={region.id} className="absolute inset-y-0" style={regionStyle}>
+                            <div key={region.id} data-zoom-region={region.id} className="absolute inset-y-0" style={regionStyle}>
                               <ZoomRegionBlock
                                 region={region}
                                 isSelected={isSelected}

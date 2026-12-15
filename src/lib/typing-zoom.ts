@@ -67,6 +67,7 @@ export function generateTypingZoomRegions(
       regions[id] = {
         id,
         type: 'zoom',
+        origin: 'keyboard',
         laneId,
         startTime: start,
         duration,

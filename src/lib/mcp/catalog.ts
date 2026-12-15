@@ -1,11 +1,14 @@
 import { TAKE_TRANSITION_CURVES, TAKE_TRANSITION_TYPES } from '../take-transitions'
 import { z } from 'zod'
-import type { EditorState, TimelineRegion } from '../../types'
+import type { EditorState, FreezeFrameLayer, TimelineRegion, ZoomOrigin } from '../../types'
 import { positionTakes } from '../takes'
 import { BLUR_REGION, DEFAULTS, SWAP_REGION, TIMELINE, ZOOM } from '../constants'
 import { EASING_MAP } from '../easing'
+import { FREEZE_FRAME_LAYERS } from '../freeze-frame'
+import { TYPING_ZOOM_FOLLOW_STYLES, TYPING_ZOOM_MERGE_GAPS, type TypingZoomFollowStyle } from '../typing-zoom'
+import { getZoomOrigin, zoomOriginLabels } from '../zoom-origin'
 import {
-  TEXT_APPEARANCE_DEFAULTS, TEXT_EFFECT_MAX, TEXT_EFFECT_MIN, TEXT_ENTRANCES, TEXT_EXITS,
+  DEFAULT_TIMELINE_TEXT, TEXT_APPEARANCE_DEFAULTS, TEXT_EFFECT_MAX, TEXT_EFFECT_MIN, TEXT_ENTRANCES, TEXT_EXITS,
   TEXT_LOOPS, TEXT_OUTLINE_MAX, TEXT_RADIUS_MAX, TEXT_SIZE_MAX, TEXT_SIZE_MIN, TEXT_WEIGHTS,
 } from '../timeline-text-style'
 
@@ -17,6 +20,8 @@ const zoomTarget = z.number().finite().min(-0.5).max(0.5)
 const zoomLevel = z.number().finite().min(1).max(3)
 const id = z.string().min(1)
 const easing = z.enum(Object.keys(EASING_MAP) as [keyof typeof EASING_MAP, ...(keyof typeof EASING_MAP)[]])
+const zoomOrigin = z.enum(Object.keys(zoomOriginLabels) as ZoomOrigin[])
+const typingZoomFollowStyle = z.enum(Object.keys(TYPING_ZOOM_FOLLOW_STYLES) as TypingZoomFollowStyle[])
 
 const crop = z.strictObject({ top: cropFraction, right: cropFraction, bottom: cropFraction, left: cropFraction })
 const swapParticipant = z.discriminatedUnion('kind', [
@@ -251,7 +256,8 @@ const regionPropertySchemas: Record<string, z.ZodType> = {
       duration: positive.optional(),
       laneId: id.optional(),
       frameTime: nonNegative.optional(),
-      target: z.literal('main-screen').optional(),
+      target: z.enum(['main-screen', 'timeline-segment']).optional(),
+      hiddenLayers: z.partialRecord(z.enum(Object.keys(FREEZE_FRAME_LAYERS) as FreezeFrameLayer[]), z.boolean()).optional(),
     })
     .strict(),
 }
@@ -402,7 +408,7 @@ const regionCreationDefaults = {
   },
   text: {
     duration: 4,
-    text: 'Texto na tela',
+    text: DEFAULT_TIMELINE_TEXT,
     style: 'text',
     x: 0.5,
     y: 0.75,
@@ -414,7 +420,7 @@ const regionCreationDefaults = {
   'freeze-frame': {
     duration: 2,
     frameTime: 'Current timeline time at creation.',
-    target: 'main-screen',
+    target: 'timeline-segment',
   },
 }
 
@@ -639,6 +645,21 @@ export const MCP_OPERATIONS: Record<string, Operation> = {
     schema: z.strictObject({ id: id.nullable() }),
     example: { id: 'zoom-123' },
   },
+  'region.selectZooms': {
+    topic: 'regions',
+    description: 'Replace the current zoom selection by IDs or by overlap with a timeline range. Pass an empty ids array to clear the selection.',
+    schema: z.xor([
+      z.strictObject({ ids: z.array(id), origin: zoomOrigin.optional() }),
+      z.strictObject({
+        range: z.strictObject({ start: nonNegative, end: nonNegative }).refine(
+          ({ start, end }) => end > start, { message: 'Range end must be after its start.' },
+        ),
+        origin: zoomOrigin.optional(),
+      }),
+    ]),
+    example: { range: { start: 2, end: 8 }, origin: 'mouse' },
+    effects: 'Updates the timeline and inspector selection. With no origin filter, selects all matching zooms.',
+  },
   'region.update': {
     topic: 'regions',
     description:
@@ -682,6 +703,33 @@ export const MCP_OPERATIONS: Record<string, Operation> = {
     description: 'Apply shared zoom transition settings to all zoom regions.',
     schema: z.strictObject({ transitionDuration: nonNegative, easing, zoomLevel }),
     example: { transitionDuration: 0.35, easing: 'Balanced', zoomLevel: 2 },
+  },
+  'region.applyAnimationToSelected': {
+    topic: 'regions',
+    description: 'Apply animation changes to selected zooms, optionally restricted to one origin.',
+    schema: z.strictObject({
+      origin: zoomOrigin.optional(),
+      transitionDuration: nonNegative.optional(),
+      easing: easing.optional(),
+      zoomLevel: zoomLevel.optional(),
+    }).refine(
+      ({ transitionDuration, easing, zoomLevel }) =>
+        transitionDuration !== undefined || easing !== undefined || zoomLevel !== undefined,
+      { message: 'Provide an animation property to apply.' },
+    ),
+    example: { origin: 'keyboard', zoomLevel: 1.8 },
+    effects: 'Omitted fields keep their values. Without an origin filter, the update covers the entire selection. Undo reverts the whole batch.',
+  },
+  'typingZoom.configure': {
+    topic: 'regions',
+    description: 'Configure automatic typing zoom for the main project.',
+    schema: z.strictObject({
+      enabled: z.boolean().optional(),
+      mergeGapSeconds: z.literal(TYPING_ZOOM_MERGE_GAPS).optional(),
+      followStyle: typingZoomFollowStyle.optional(),
+    }),
+    example: { enabled: true, mergeGapSeconds: 3, followStyle: 'smooth' },
+    effects: 'Omitted settings keep their values. Editing the merge gap rebuilds automatic typing zooms from recorded caret events.',
   },
   'take.mode': {
     topic: 'takes',
@@ -1143,12 +1191,16 @@ export function describeOperation(operation: string): Record<string, unknown> {
             'Native minimum take length is 0.1 seconds. Source windows clamp to real media duration; transitions clamp to half the shorter adjacent take.',
           ]
         : []),
-      ...(operation.startsWith('region.')
+      ...(operation.startsWith('region.') && operation !== 'region.selectZooms' && operation !== 'region.applyAnimationToSelected'
         ? [
             'Existing-region edits need a valid region ID. Native lane, duration, and source constraints apply; minimum region duration is 0.1 seconds.',
             'Temporal-properties and change-sound regions are only available in the main project; nested monitor timelines do not support them.',
           ]
         : []),
+      ...(operation === 'region.applyAnimationToSelected'
+        ? ['Select zoom regions in the active timeline before applying changes.']
+        : []),
+      ...(operation === 'typingZoom.configure' ? ['Main project context is active.'] : []),
       ...(operation === 'monitor.edit.begin'
         ? ['The monitor asset exists; finish the currently active monitor edit before opening another.']
         : []),
@@ -1248,11 +1300,24 @@ export function getMcpHelp(topic?: string, operation?: string): Record<string, u
   }
 }
 
-export function selectEditorState(state: EditorState, input: z.infer<typeof MCP_TOOL_SCHEMAS.state>) {
+export const describeMcpRegion = (region: TimelineRegion) =>
+  region.type === 'zoom' ? { ...region, origin: getZoomOrigin(region) } : region
+
+export const getTypingZoomSettings = (state: EditorState) => ({
+  enabled: state.typingZoomEnabled,
+  mergeGapSeconds: state.typingZoomMergeGapSeconds,
+  followStyle: state.typingZoomFollowStyle,
+})
+
+export function selectEditorState(
+  state: EditorState,
+  input: z.infer<typeof MCP_TOOL_SCHEMAS.state>,
+  selectedZoomRegionIds: readonly string[] = [],
+) {
   const { section, id: requestedId, offset, limit } = input
   const contextId = state.assetTimelineEditing ? `monitor:${state.assetTimelineEditing.monitorId}` : 'main'
   const regionMap = Object.fromEntries([
-    ...Object.entries(state.zoomRegions),
+    ...Object.entries(state.zoomRegions).map(([id, region]) => [id, describeMcpRegion(region)]),
     ...Object.entries(state.cutRegions),
     ...Object.entries(state.speedRegions),
     ...Object.entries(state.blurRegions),
@@ -1294,6 +1359,7 @@ export function selectEditorState(state: EditorState, input: z.infer<typeof MCP_
           lanes: state.timelineLanes,
           selectedTakeId: state.selectedTakeId,
           selectedRegionId: state.selectedRegionId,
+          selectedZoomRegionIds,
         }
       case 'regions':
         return regionMap
@@ -1346,6 +1412,7 @@ export function selectEditorState(state: EditorState, input: z.infer<typeof MCP_
             styles: state.webcamStyles,
           },
           cursor: state.cursorStyles,
+          typingZoom: getTypingZoomSettings(state),
           presets: { activeId: state.activePresetId, items: state.presets },
         }
       case 'audio':
@@ -1363,6 +1430,7 @@ export function selectEditorState(state: EditorState, input: z.infer<typeof MCP_
             offsetMs: state.systemAudioSyncOffsetMs,
           },
           webcamOffsetMs: state.webcamSyncOffsetMs,
+          captureSourceOffsetsMs: state.captureSourceOffsetsMs,
           media: state.mediaAudioClip,
           regions: { media: state.mediaAudioRegions, changeSound: state.changeSoundRegions },
         }
